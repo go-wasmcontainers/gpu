@@ -102,11 +102,18 @@ jobs:
           "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln.json
           # e2e/webengine is its own module: ./... above never enters it,
           # so its dependencies drifted unscanned (x/net v0.62.0). Scan it
-          # the same way, judged by the same gate.
+          # the same way, judged by the same gate. It only runs on macOS, so
+          # scan it as darwin: that is the build whose code actually ships.
           cd "${{ github.workspace }}/e2e/webengine"
-          "$BIN/govulncheck" -format json ./... > /tmp/vuln-e2e.json || true
+          GOOS=darwin "$BIN/govulncheck" -format json ./... > /tmp/vuln-e2e.json || true
           test -s /tmp/vuln-e2e.json || { echo "::error::govulncheck wrote nothing for e2e/webengine"; exit 1; }
           "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln-e2e.json
+          # tools/site is a pin-only module (a tool directive, no packages
+          # of its own): scan the tool it pins, which CI builds and runs.
+          cd "${{ github.workspace }}/tools/site"
+          "$BIN/govulncheck" -format json github.com/go-wasmcontainers/playground/cmd/site > /tmp/vuln-site.json || true
+          test -s /tmp/vuln-site.json || { echo "::error::govulncheck wrote nothing for tools/site"; exit 1; }
+          "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln-site.json
 
   # Guest bindings run inside containers (wasip1); browser hosts run in the
   # playground's engine worker (js). Both must keep building and vetting.
