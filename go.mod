@@ -1,6 +1,6 @@
 module github.com/go-wasmcontainers/gpu
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-gfx/webgpu v0.19.1
