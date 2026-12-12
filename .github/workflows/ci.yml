@@ -114,6 +114,38 @@ jobs:
           "$BIN/govulncheck" -format json github.com/go-wasmcontainers/playground/cmd/site > /tmp/vuln-site.json || true
           test -s /tmp/vuln-site.json || { echo "::error::govulncheck wrote nothing for tools/site"; exit 1; }
           "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln-site.json
+          # The two tools that do the scanning are modules of their own
+          # too, each a pin-only module: scan the package it pins.
+          cd "${{ github.workspace }}/tools/govulncheck"
+          "$BIN/govulncheck" -format json golang.org/x/vuln/cmd/govulncheck > /tmp/vuln-gv.json || true
+          test -s /tmp/vuln-gv.json || { echo "::error::govulncheck wrote nothing for tools/govulncheck"; exit 1; }
+          "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln-gv.json
+          cd "${{ github.workspace }}/tools/vulngate"
+          "$BIN/govulncheck" -format json github.com/go-fleettools/fleettools/cmd/vulngate > /tmp/vuln-vg.json || true
+          test -s /tmp/vuln-vg.json || { echo "::error::govulncheck wrote nothing for tools/vulngate"; exit 1; }
+          "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln-vg.json
+
+  # The shipped e2e/webengine build is darwin/arm64 with cgo: scan exactly
+  # that, natively, so the cgo files the Linux cross-scan skips are judged.
+  vulns-macos:
+    name: govulncheck e2e/webengine, darwin/arm64 cgo
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27.5' }
+      - run: go version
+      - name: govulncheck, judged by vulngate
+        run: |
+          set -eu
+          go -C "${{ github.workspace }}/tools/govulncheck" install golang.org/x/vuln/cmd/govulncheck
+          go -C "${{ github.workspace }}/tools/vulngate" install github.com/go-fleettools/fleettools/cmd/vulngate
+          BIN="$(go env GOPATH)/bin"
+          cd "${{ github.workspace }}/e2e/webengine"
+          test "$(go env GOOS)/$(go env GOARCH)" = "darwin/arm64" || { echo "::error::runner is not darwin/arm64"; exit 1; }
+          CGO_ENABLED=1 "$BIN/govulncheck" -format json ./... > /tmp/vuln-e2e-macos.json || true
+          test -s /tmp/vuln-e2e-macos.json || { echo "::error::govulncheck wrote nothing for e2e/webengine"; exit 1; }
+          "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln-e2e-macos.json
 
   # Guest bindings run inside containers (wasip1); browser hosts run in the
   # playground's engine worker (js). Both must keep building and vetting.
