@@ -100,6 +100,13 @@ jobs:
           "$BIN/govulncheck" -format json ./... > /tmp/vuln.json || true
           test -s /tmp/vuln.json || { echo "::error::govulncheck wrote nothing at all"; exit 1; }
           "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln.json
+          # e2e/webengine is its own module: ./... above never enters it,
+          # so its dependencies drifted unscanned (x/net v0.62.0). Scan it
+          # the same way, judged by the same gate.
+          cd "${{ github.workspace }}/e2e/webengine"
+          "$BIN/govulncheck" -format json ./... > /tmp/vuln-e2e.json || true
+          test -s /tmp/vuln-e2e.json || { echo "::error::govulncheck wrote nothing for e2e/webengine"; exit 1; }
+          "$BIN/vulngate" -go "$(go env GOVERSION)" /tmp/vuln-e2e.json
 
   # Guest bindings run inside containers (wasip1); browser hosts run in the
   # playground's engine worker (js). Both must keep building and vetting.
