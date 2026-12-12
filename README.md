@@ -88,7 +88,7 @@ container); this is its blocks M3 to M6.
   `read` window. GPU time is scheduled and budgeted
   ([docs/gpu-scheduling.md](docs/gpu-scheduling.md)): one submit in flight
   across all containers, served round-robin; each submit has a time budget
-  from the moment it gets its turn (250 ms for a frame that only streams
+  from the moment it gets its turn (500 ms for a frame that only streams
   commands, 2 s for a frame that creates objects), and a container whose
   submit overruns has its device destroyed and its GPU grant revoked for the
   rest of its life (*timeout* once, then *revoked*; the engine reports a
