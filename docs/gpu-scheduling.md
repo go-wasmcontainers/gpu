@@ -251,10 +251,13 @@ and that the stall happens once. Every other batch test, the LLM tests
 with **zero sanctions** on Chromium; the batch tests pass with zero sanctions
 on Firefox.
 
-**Safari 27.2 (safaridriver lane, #29): partly validated.** The legitimate
+**Safari 27.2 (safaridriver lane, #29): validated with layer 4.** The legitimate
 workloads are never sanctioned (batchcompute, refusals, quota, grant, the
-compute-quota test: longest submit 11.7 ms, zero sanctions). The hostile run
-is not validated, and does not pass `TestBatchDeadline`: WebKit has its own
+compute-quota test: longest submit 11.7 ms, zero sanctions). The hostile
+acceptance (`TestBatchSanction`) passes once layer 4 keeps the shader from
+reaching WebKit's own watchdog (see the end of this note); the control run, with
+layer 4 off, is the one Safari cannot finish, and the observations below are
+from the first runs, before layer 4 (v0.10.0): WebKit has its own
 watchdog. With the host's budget raised to 60 s, Safari itself destroyed the
 hostile device after 3.25 s of shader ("object destroyed", the host did
 nothing), and every later `requestAdapter` answered null (the next containers
