@@ -198,7 +198,14 @@ jobs:
         run: |
           echo "PLAYWRIGHT_DRIVER_PATH=$RUNNER_TEMP/pwdriver" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_NODEJS_PATH=$(command -v node)" >> "$GITHUB_ENV"
-          "$(go -C "${{ github.workspace }}/tools/site" tool -n github.com/go-wasmcontainers/playground/cmd/site)" playwright-driver --version 1.62.1 --dir "$RUNNER_TEMP/pwdriver"
+          # The driver version follows go.mod: playwright-go v0.MMNN.P embeds
+          # driver 1.MM.N (v0.6201.1 -> 1.62.1, v0.6401.0 -> 1.64.1), so a
+          # playwright-go bump can never leave the driver behind (gpu#19).
+          pwgo="$(go list -m -f '{{.Version}}' github.com/mxschmitt/playwright-go)"
+          pwgo="${pwgo#v0.}"
+          pwdrv="1.${pwgo:0:2}.$((10#${pwgo:2:2}))"
+          echo "playwright-go $(go list -m -f '{{.Version}}' github.com/mxschmitt/playwright-go) -> driver $pwdrv"
+          "$(go -C "${{ github.workspace }}/tools/site" tool -n github.com/go-wasmcontainers/playground/cmd/site)" playwright-driver --version "$pwdrv" --dir "$RUNNER_TEMP/pwdriver"
           PLAYWRIGHT_DRIVER_PATH="$RUNNER_TEMP/pwdriver" PLAYWRIGHT_NODEJS_PATH="$(command -v node)" \
             go run github.com/mxschmitt/playwright-go/cmd/playwright install --with-deps chromium
       - name: the adapter this runner's browser offers
