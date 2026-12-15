@@ -94,6 +94,17 @@ const w = new Worker("engine.js" + location.search);
 let g2;
 const ctx2d = () => g2 || (g2 = document.getElementById("c").getContext("2d", {willReadFrequently: true}));
 window.__surfaces = {events: [], frames: []};
+// The stall deadline: a case started and not ended within 60 s fails the run as
+// "stalled: <case>" (a hung case used to cost the test's whole 10 minutes with
+// no name on it: gpu#108).
+const open = {};
+setInterval(() => {
+  if (window.__report !== undefined) return;
+  for (const c in open) if (performance.now() - open[c] > 60000) {
+    window.__report = JSON.stringify({error: "stalled: " + c});
+    return;
+  }
+}, 1000);
 w.onmessage = (e) => {
   const d = e.data;
   // The surfaces the page saw travel in the report too, for the lanes that read
@@ -103,6 +114,12 @@ w.onmessage = (e) => {
     return;
   }
   if (d && d.log) { console.log("engine worker: " + d.log); return; }
+  if (d && d.t === "progress") {
+    // One line per case start and end, which the Go side logs as it arrives.
+    console.log("progress " + JSON.stringify(d));
+    if (d.ev === "start") open[d.case] = performance.now(); else delete open[d.case];
+    return;
+  }
   if (d && d.fail) { if (window.__report === undefined) window.__report = JSON.stringify({error: d.fail}); return; }
   if (d.t === "surface") { window.__surfaces.events.push({op: d.op, surface: d.surface, container: d.container, width: d.width, height: d.height, capture: d.capture}); return; }
   if (d.t === "frame") {

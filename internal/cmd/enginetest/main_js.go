@@ -226,6 +226,27 @@ func main() {
 		HostModules: append(append(mods, wasi.HostModule(nnMod)), batchMod),
 	})
 	rep.Results = make([]Result, len(cases))
+	// Each case announces its start and its end to the page, which logs them
+	// and runs the stall deadline (e2e/engine_test.go): a case that never
+	// ends is then a named failure, not a silent timeout of the whole run.
+	progress := func(name, ev string, r *Result) {
+		m := js.Global().Get("Object").New()
+		m.Set("t", "progress")
+		m.Set("case", name)
+		m.Set("ev", ev)
+		if r != nil {
+			m.Set("exit", r.Exit)
+			m.Set("ms", r.Ms)
+			m.Set("error", r.Error)
+		}
+		js.Global().Call("postMessage", m)
+	}
+	runTracked := func(exec runtime.Executor, c Case) Result {
+		progress(c.Name, "start", nil)
+		r := runCase(exec, c)
+		progress(c.Name, "end", &r)
+		return r
+	}
 	var running sync.WaitGroup
 	for i, c := range cases {
 		i, c := i, c
@@ -234,10 +255,10 @@ func main() {
 		}
 		if c.Parallel {
 			running.Add(1)
-			go func() { defer running.Done(); rep.Results[i] = runCase(exec, c) }()
+			go func() { defer running.Done(); rep.Results[i] = runTracked(exec, c) }()
 			continue
 		}
-		rep.Results[i] = runCase(exec, c)
+		rep.Results[i] = runTracked(exec, c)
 	}
 	running.Wait()
 	rep.GPU = batchMod.Stats()

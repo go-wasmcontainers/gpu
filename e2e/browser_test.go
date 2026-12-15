@@ -156,7 +156,13 @@ func fetchPage(t *testing.T, port int, reports <-chan string, path string, launc
 		t.Fatal(err)
 	}
 	var console []string
-	p.On("console", func(m playwright.ConsoleMessage) { console = append(console, m.Text()) })
+	p.On("console", func(m playwright.ConsoleMessage) {
+		console = append(console, m.Text())
+		// The per-case progress the page logs, shown as it arrives (gpu#108).
+		if strings.HasPrefix(m.Text(), "progress ") {
+			t.Log(m.Text())
+		}
+	})
 	if _, err := p.Goto(url); err != nil {
 		t.Fatal(err)
 	}
