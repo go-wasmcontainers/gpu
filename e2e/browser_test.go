@@ -156,12 +156,21 @@ func fetchPage(t *testing.T, port int, reports <-chan string, path string, launc
 		t.Fatal(err)
 	}
 	var console []string
-	p.On("console", func(m playwright.ConsoleMessage) { console = append(console, m.Text()) })
+	p.On("console", func(m playwright.ConsoleMessage) { console = append(console, m.Type()+": "+m.Text()) })
+	p.On("response", func(r playwright.Response) {
+		if r.Status() >= 400 {
+			console = append(console, fmt.Sprintf("DIAG response %d %s", r.Status(), r.URL()))
+		}
+	})
+	p.On("requestfailed", func(r playwright.Request) {
+		console = append(console, fmt.Sprintf("DIAG requestfailed %s %s", r.URL(), r.Failure()))
+	})
+	p.On("pageerror", func(e error) { console = append(console, "DIAG pageerror "+e.Error()) })
 	if _, err := p.Goto(url); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.WaitForFunction("() => window.__report !== undefined", nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(float64(timeout.Milliseconds()))}); err != nil {
-		t.Fatalf("%v\nconsole: %s", err, strings.Join(console, "\n"))
+		t.Fatalf("%v\nbrowser %s\nconsole: %s", err, b.Version(), strings.Join(console, "\n"))
 	}
 	v, err := p.Evaluate("window.__report")
 	if err != nil {
