@@ -63,9 +63,9 @@ func pageQuery(budgetMs, gpuTimeMs int) string {
 }
 
 // withStall adds the page's stall deadline (?stall=, ms; 0 turns it off) to a
-// query that is "" or starts with "?". Without it the page uses 10 minutes,
+// query that is "" or starts with "?". Without it the page uses 3 minutes,
 // which exceeds a container's own 2 minute Timeout, so the engine's verdict is
-// never pre-empted; a test whose cases are short asks for a tighter bound.
+// never pre-empted, and stays under the 10 minute waits of Go and Playwright; a test whose cases are short asks for a tighter bound.
 func withStall(query string, ms int) string {
 	sep := "?"
 	if query != "" {
@@ -149,16 +149,20 @@ func runBatchCasesText(t *testing.T, cases []engineCase, launch []string, query 
 // "stalled: <step>", and the worker's progress lines reach the test log. The
 // delay before the case is the stalled step (no GPU needed), and the report
 // the worker sends later must not overwrite the stall.
+//
+// It cannot race: the only case sleeps 60 s before it would start, so the
+// only step that can outlast the 15 s bound is that delay, and 15 s is ample
+// for the startup (wasm load, requestAdapter), which is the only other step
+// open before it. There is no other case whose run time could be hit first.
 func TestStallDeadline(t *testing.T) {
+	if browserName() != "chromium" {
+		t.Skip("the progress lines are read from the Playwright console hook (Chromium); Firefox, Safari and go-webengine give no console capture")
+	}
 	var mu sync.Mutex
 	var lines []string
-	progressSeen = func(s string) { mu.Lock(); lines = append(lines, s); mu.Unlock() }
-	t.Cleanup(func() { progressSeen = nil })
-	cases := []engineCase{
-		{Name: "quick", Module: "batchcompute.wasm"},
-		{Name: "slow", Module: "batchcompute.wasm", DelayMs: 4000},
-	}
-	v := runBatchCasesText(t, cases, launchFallbackArgs(), withStall(pageQuery(0, 0), 1500))
+	onProgress(t, func(s string) { mu.Lock(); lines = append(lines, s); mu.Unlock() })
+	cases := []engineCase{{Name: "slow", Module: "batchcompute.wasm", DelayMs: 60000}}
+	v := runBatchCasesText(t, cases, launchFallbackArgs(), withStall(pageQuery(0, 0), 15000))
 	var rep engineReport
 	if err := json.Unmarshal([]byte(v), &rep); err != nil {
 		t.Fatal(err)
@@ -170,12 +174,12 @@ func TestStallDeadline(t *testing.T) {
 	defer mu.Unlock()
 	var started bool
 	for _, l := range lines {
-		if strings.Contains(l, `"case":"quick"`) && strings.Contains(l, `"ev":"start"`) {
+		if strings.Contains(l, `"id":"delay-0"`) && strings.Contains(l, `"ev":"start"`) {
 			started = true
 		}
 	}
 	if !started {
-		t.Fatalf("no progress line for the case \"quick\" in the console: %q", lines)
+		t.Fatalf("no progress line for the delay step in the console: %q", lines)
 	}
 }
 

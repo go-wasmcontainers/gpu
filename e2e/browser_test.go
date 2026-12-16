@@ -45,9 +45,16 @@ func (c *consoleLog) String() string {
 	return strings.Join(c.lines, "\n")
 }
 
-// progressSeen, when set, receives each progress line (the test of the stall
-// deadline reads them); every line is logged either way.
-var progressSeen func(string)
+// progressHooks maps a test to the func that receives each of its progress
+// lines (the test of the stall deadline reads them); every line is logged
+// either way. Per test, so parallel tests do not share one.
+var progressHooks sync.Map // *testing.T -> func(string)
+
+// onProgress registers fn for t's progress lines until t ends.
+func onProgress(t *testing.T, fn func(string)) {
+	progressHooks.Store(t, fn)
+	t.Cleanup(func() { progressHooks.Delete(t) })
+}
 
 // watchConsole records the page's console and shows each per-case progress line
 // (see enginePage) as it arrives, so a hung run names its last case (gpu#108).
@@ -57,8 +64,8 @@ func watchConsole(t *testing.T, p playwright.Page) *consoleLog {
 		c.add(m.Text())
 		if strings.HasPrefix(m.Text(), "progress ") {
 			t.Log(m.Text())
-			if progressSeen != nil {
-				progressSeen(m.Text())
+			if fn, ok := progressHooks.Load(t); ok {
+				fn.(func(string))(m.Text())
 			}
 		}
 	})

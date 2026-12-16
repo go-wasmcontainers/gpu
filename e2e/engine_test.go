@@ -97,13 +97,15 @@ window.__surfaces = {events: [], frames: []};
 // The stall deadline: a step (the startup, a case or its delay, the final
 // report) started and not ended within ?stall= milliseconds fails the run as
 // "stalled: <step>" (a hung case used to cost the test's whole 10 minutes with
-// no name on it: gpu#108). The default is the old 10 minutes: it must exceed a
-// container's own Timeout (2 minutes, internal/cmd/enginetest) plus a model's
-// fetch and sha256, so the engine's verdict is never pre-empted; a test that
-// knows its cases are short passes a smaller bound, and stall=0 turns it off.
+// no name on it: gpu#108). The default is 3 minutes: it must stay above a
+// container's own Timeout (2 minutes, internal/cmd/enginetest/main_js.go), so
+// the engine's verdict is never pre-empted, and below the 10 minute waits of
+// Go and Playwright, so a hang is named before they give up. A test that knows
+// its cases are short passes a smaller bound; stall=0 turns it off (the LLM
+// pages, whose model fetch and sha256 add to a case).
 // Steps are keyed by the worker's unique id, not by name.
 const stallParam = new URLSearchParams(location.search).get("stall");
-const stallMs = stallParam === null ? 600000 : Number(stallParam);
+const stallMs = stallParam === null ? 180000 : Number(stallParam);
 const open = {startup: {name: "startup", t: performance.now()}};
 if (stallMs > 0) setInterval(() => {
   if (window.__report !== undefined) return;

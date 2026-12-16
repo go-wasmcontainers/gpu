@@ -270,9 +270,10 @@ func main() {
 		}
 		rep.Results[i] = runTracked(exec, i, c)
 	}
-	progress("report", "waiting for the parallel cases", "start", nil)
+	// One step covers the wait for the parallel cases, the module's stats and
+	// the post; the page's final report (a string) is what ends it.
+	progress("report", "final report", "start", nil)
 	running.Wait()
-	progress("report", "waiting for the parallel cases", "end", nil)
 	rep.GPU = batchMod.Stats()
 	rep.ConfiguredSurfaces = webgpu.ConfiguredSurfaces()
 	post()
