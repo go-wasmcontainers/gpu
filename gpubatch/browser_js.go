@@ -68,6 +68,11 @@ func (b Browser) Open(memory int64) (Device, error) {
 	if err := wg.InstallReplay(ctx, b.ReplayURL); err != nil {
 		return nil, fmt.Errorf("gpubatch: %w", err)
 	}
+	release, err := acquireAdapter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release() // one adapter/device request at a time (adaptergate.go)
 	ad, err := g.RequestAdapter(ctx, adapter.Options(b.AllowFallback))
 	if err != nil {
 		return nil, err // ErrNoAdapter, ErrFallbackAdapter
@@ -234,6 +239,11 @@ func (b Browser) drainOnce(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			release, err := acquireAdapter(ctx)
+			if err != nil {
+				return err
+			}
+			defer release()
 			ad, err := g.RequestAdapter(ctx, adapter.Options(b.AllowFallback))
 			if err != nil {
 				return err
