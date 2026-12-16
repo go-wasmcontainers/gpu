@@ -34,21 +34,37 @@ func newGPUDevice(allowFallback bool, limit int64, loopBudget *batch.LoopBudget)
 	if err != nil {
 		return nil, err
 	}
-	ctx := stdctx.Background()
-	a, err := g.RequestAdapter(ctx, adapter.Options(allowFallback))
+	// Through the page's gate (internal/adapter.Gate, gpu#108): one request
+	// at a time, bounded, freed when the browser settles.
+	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), adapter.DefaultTimeout)
+	defer cancel()
+	type got struct {
+		a *wg.Adapter
+		d *wg.Device
+	}
+	r, err := adapter.Acquire(ctx, adapter.Default, func(stage func(string)) (*got, error) {
+		stage("requestAdapter")
+		a, err := g.RequestAdapter(stdctx.Background(), adapter.Options(allowFallback))
+		if err != nil {
+			return nil, err
+		}
+		q := &wg.Quota{MemoryBytes: limit}
+		var need map[string]uint64
+		if loopBudget != nil {
+			need = batch.RequiredLimits(a)
+			q.Limits = need
+		}
+		stage("requestDevice")
+		d, err := a.RequestDevice(stdctx.Background(), &wg.DeviceDescriptor{Label: "wasi-nn", Quota: q, RequiredLimits: need})
+		if err != nil {
+			return nil, err
+		}
+		return &got{a, d}, nil
+	}, func(r *got) { r.d.Destroy() })
 	if err != nil {
 		return nil, err
 	}
-	q := &wg.Quota{MemoryBytes: limit}
-	var need map[string]uint64
-	if loopBudget != nil {
-		need = batch.RequiredLimits(a)
-		q.Limits = need
-	}
-	d, err := a.RequestDevice(ctx, &wg.DeviceDescriptor{Label: "wasi-nn", Quota: q, RequiredLimits: need})
-	if err != nil {
-		return nil, err
-	}
+	a, d := r.a, r.d
 	gd := &gpuDevice{d: d, info: a.Info(), pipelines: map[string]*wg.ComputePipeline{}}
 	if loopBudget != nil {
 		if gd.guard, err = batch.NewGuard(d, *loopBudget); err != nil {

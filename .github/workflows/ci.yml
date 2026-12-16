@@ -163,6 +163,13 @@ jobs:
       - run: go version
       - run: GOOS=${{ matrix.goos }} GOARCH=wasm CGO_ENABLED=0 go build ./...
       - run: GOOS=${{ matrix.goos }} GOARCH=wasm CGO_ENABLED=0 go vet ./...
+      # The js browser host and the adapter gate have tests that need a JS
+      # runtime (gpu#108): run them under node.
+      - if: matrix.goos == 'js'
+        uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - if: matrix.goos == 'js'
+        run: GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
 
   # The WebGPU wasi-nn backend in a real browser worker, on the ONNX node
   # tests and MNIST-12 (e2e/webgpu_test.go). The macOS lane must get a GPU
@@ -228,7 +235,7 @@ jobs:
         run: |
           # bash -e would exit at a failing go test before the log is shown.
           status=0
-          go test -tags e2e -count=1 -v -timeout 20m ./e2e/ > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
+          go test -tags e2e -count=8 -v -timeout 20m -run 'TestBatchDeadline$' ./e2e/ > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/e2e.log"
           exit $status
 

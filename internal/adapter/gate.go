@@ -1,0 +1,160 @@
+package adapter
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+// DefaultTimeout bounds how long a caller waits for one adapter+device
+// acquisition, and for the gate while an earlier one is outstanding.
+const DefaultTimeout = 30 * time.Second
+
+// Gate serialises the browser's requestAdapter / requestDevice calls of this
+// page (gpu#108). On Chromium 156 with SwiftShader, a requestAdapter issued
+// while another request of the page is still pending can stay pending for
+// ever; the drain probe (after a sanction) and the next container's Open did
+// exactly that.
+//
+// Two rules, both from the review of gpu#119:
+//
+//   - A wait is bounded: Acquire returns an error naming the request that did
+//     not settle, it never blocks for ever.
+//   - The slot is released when the BROWSER request settles, not when the
+//     caller stops waiting. A timed-out go-gfx/webgpu await leaves the JS
+//     promise pending (js_js.go: the goroutine only drains the channel), so
+//     releasing at the timeout would overlap a pending request, which is the
+//     bug. A later acquirer therefore waits (bounded by its own context) for
+//     the outstanding request, then fails with an error saying so; it never
+//     starts a second request beside it.
+//
+// A request that a caller gave up on and that is still outstanding WEDGES the
+// gate: later acquirers fail at once with ErrWedged (not after their own
+// timeout each) until the browser settles it. If it never does, the page has
+// no GPU until it reloads.
+type Gate struct {
+	slot chan struct{}
+
+	mu     sync.Mutex
+	stage  string // the request in flight ("" when none)
+	busy   bool   // a request holds the slot
+	wedged bool   // ... and a caller gave up on it
+}
+
+// ErrWedged is wrapped by every Acquire error caused by an earlier browser
+// request that is past its deadline and still unsettled. Test it with
+// errors.Is: the engine can then stop retrying and report "no GPU until the
+// page reloads". The gate recovers by itself if the browser settles it late.
+var ErrWedged = errors.New("adapter: an earlier browser GPU request has not settled, not overlapping it")
+
+func (g *Gate) wedgedStage() (string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.stage, g.wedged
+}
+
+// NewGate returns an empty gate.
+func NewGate() *Gate { return &Gate{slot: make(chan struct{}, 1)} }
+
+// Default is the page's gate: every request of this module goes through it.
+var Default = NewGate()
+
+func (g *Gate) setStage(s string) {
+	g.mu.Lock()
+	g.stage = s
+	g.mu.Unlock()
+}
+
+func (g *Gate) pending() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.stage
+}
+
+// Acquire runs fn, the request(s) of one acquisition, with the gate held.
+// fn must not take a context that ends early: the browser cannot cancel a
+// promise, so fn runs to the settle of its requests, in its own goroutine,
+// and calls stage("requestAdapter"), stage("requestDevice") as it goes. The
+// gate is released when fn returns (idempotently), whether or not the caller
+// is still waiting.
+//
+// ctx bounds the caller: it limits the wait for the gate and the wait for fn.
+// If fn returns after the caller gave up, its value is passed to discard (to
+// destroy a device nobody will use).
+func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T, error), discard func(T)) (T, error) {
+	var zero T
+	if s, w := g.wedgedStage(); w {
+		return zero, fmt.Errorf("%w (%s)", ErrWedged, s)
+	}
+	select {
+	case g.slot <- struct{}{}:
+	case <-ctx.Done():
+		if s := g.pending(); s != "" {
+			return zero, fmt.Errorf("%w (%s): %w", ErrWedged, s, ctx.Err())
+		}
+		return zero, fmt.Errorf("waiting for an earlier adapter/device request: %w", ctx.Err())
+	}
+	g.mu.Lock()
+	g.busy = true
+	g.mu.Unlock()
+	var (
+		once    sync.Once
+		release = func() {
+			once.Do(func() {
+				g.mu.Lock()
+				g.stage, g.busy, g.wedged = "", false, false
+				g.mu.Unlock()
+				<-g.slot
+			})
+		}
+		mu        sync.Mutex
+		abandoned bool
+		ch        = make(chan struct {
+			v   T
+			err error
+		}, 1)
+	)
+	go func() {
+		defer release()
+		v, err := fn(g.setStage)
+		release() // settled: the next request may go
+		mu.Lock()
+		defer mu.Unlock()
+		if abandoned {
+			if err == nil && discard != nil {
+				discard(v)
+			}
+			return
+		}
+		ch <- struct {
+			v   T
+			err error
+		}{v, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.v, r.err
+	case <-ctx.Done():
+		mu.Lock()
+		select {
+		case r := <-ch: // it settled at the same moment: use it
+			mu.Unlock()
+			return r.v, r.err
+		default:
+		}
+		abandoned = true
+		mu.Unlock()
+		g.mu.Lock()
+		s := g.stage
+		if g.busy { // still outstanding: wedge, atomically with release
+			g.wedged = true
+		}
+		g.mu.Unlock()
+		if s == "" {
+			s = "adapter/device request"
+		}
+		return zero, fmt.Errorf("%s did not settle: %w", s, ctx.Err())
+	}
+}

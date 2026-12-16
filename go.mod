@@ -6,7 +6,7 @@ require (
 	github.com/go-gfx/webgpu v0.19.1
 	github.com/go-virtio/gpu v0.10.0
 	github.com/go-wasmcontainers/engine v0.38.0
-	github.com/mxschmitt/playwright-go v0.6201.1
+	github.com/mxschmitt/playwright-go v0.6401.0
 	github.com/spf13/cobra v1.10.2
 	github.com/tetratelabs/wazero v1.12.0
 )
