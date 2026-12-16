@@ -251,11 +251,15 @@ and that the stall happens once. Every other batch test, the LLM tests
 with **zero sanctions** on Chromium; the batch tests pass with zero sanctions
 on Firefox.
 
-**Safari 27.2 (safaridriver lane, #29): partly validated.** The legitimate
+**Safari 27.2 (safaridriver lane, #29): validated with layer 4.** The legitimate
 workloads are never sanctioned (batchcompute, refusals, quota, grant, the
-compute-quota test: longest submit 11.7 ms, zero sanctions). The hostile run
-is not validated, and does not pass `TestBatchDeadline`: WebKit has its own
-watchdog. With the host's budget raised to 60 s, Safari itself destroyed the
+compute-quota test: longest submit 11.7 ms, zero sanctions). The hostile
+acceptance (`TestBatchSanction`) passes once layer 4 keeps the shader from
+reaching WebKit's own watchdog (see the end of this note). On the control run,
+with layer 4 off, what Safari never completes is the victim's queued submit; the
+test asserts one device reset and no sanction there instead. The observations
+below are from the first runs, in v0.10.0, which did not yet have layer 4:
+WebKit has its own watchdog. With the host's budget raised to 60 s, Safari itself destroyed the
 hostile device after 3.25 s of shader ("object destroyed", the host did
 nothing), and every later `requestAdapter` answered null (the next containers
 got *unsupported*). With the default budget, the sanction at 2 s was followed
@@ -296,8 +300,8 @@ sanctioned, and every batch test passes with zero truncations (the shader-error
 test now matches the error's position, `1:42` and `1:38`, because Safari's
 message does not name the token as Chromium's and Firefox's do).
 
-**Why Safari failed the hostile run in v0.10.0 (#32), located and handled.** The control run
-(layer 4 off, budgets at 60 s, nobody sanctioned) is the one Safari cannot finish: the hostile's device is
+**Why Safari failed the hostile run in v0.10.0 (#32), located and handled.** On the control run
+(layer 4 off, budgets at 60 s, nobody sanctioned) Safari does not finish the victim's work: the hostile's device is
 destroyed **by Safari itself** after 3.15 s of shader (`object destroyed`; the host did nothing, its
 `drains` stay at 1), and the victim's submit, queued behind the hostile's work on the other device,
 **never completes**. Chromium and Firefox finish the shader (4.5 s and 2.2 s). What the host does about it
