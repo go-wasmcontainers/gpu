@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,43 @@ func browserName() string {
 		return v
 	}
 	return "chromium"
+}
+
+// consoleLog is the page's console as the test saw it. Playwright calls the
+// handler from its own goroutine while the test reads the log after a failed
+// wait, so the lines are behind a mutex.
+type consoleLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (c *consoleLog) add(s string) { c.mu.Lock(); c.lines = append(c.lines, s); c.mu.Unlock() }
+
+// String is the lines, one per line.
+func (c *consoleLog) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.Join(c.lines, "\n")
+}
+
+// progressSeen, when set, receives each progress line (the test of the stall
+// deadline reads them); every line is logged either way.
+var progressSeen func(string)
+
+// watchConsole records the page's console and shows each per-case progress line
+// (see enginePage) as it arrives, so a hung run names its last case (gpu#108).
+func watchConsole(t *testing.T, p playwright.Page) *consoleLog {
+	c := &consoleLog{}
+	p.On("console", func(m playwright.ConsoleMessage) {
+		c.add(m.Text())
+		if strings.HasPrefix(m.Text(), "progress ") {
+			t.Log(m.Text())
+			if progressSeen != nil {
+				progressSeen(m.Text())
+			}
+		}
+	})
+	return c
 }
 
 // reportPoster is appended to every e2e page: it posts window.__report to the
@@ -155,19 +193,12 @@ func fetchPage(t *testing.T, port int, reports <-chan string, path string, launc
 	if err != nil {
 		t.Fatal(err)
 	}
-	var console []string
-	p.On("console", func(m playwright.ConsoleMessage) {
-		console = append(console, m.Text())
-		// The per-case progress the page logs, shown as it arrives (gpu#108).
-		if strings.HasPrefix(m.Text(), "progress ") {
-			t.Log(m.Text())
-		}
-	})
+	console := watchConsole(t, p)
 	if _, err := p.Goto(url); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.WaitForFunction("() => window.__report !== undefined", nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(float64(timeout.Milliseconds()))}); err != nil {
-		t.Fatalf("%v\nconsole: %s", err, strings.Join(console, "\n"))
+		t.Fatalf("%v\nconsole: %s", err, console)
 	}
 	v, err := p.Evaluate("window.__report")
 	if err != nil {

@@ -229,9 +229,12 @@ func main() {
 	// Each case announces its start and its end to the page, which logs them
 	// and runs the stall deadline (e2e/engine_test.go): a case that never
 	// ends is then a named failure, not a silent timeout of the whole run.
-	progress := func(name, ev string, r *Result) {
+	// Steps are keyed by a unique id (the case index, "delay-N", "startup",
+	// "report"), never by name: two cases may share one.
+	progress := func(id, name, ev string, r *Result) {
 		m := js.Global().Get("Object").New()
 		m.Set("t", "progress")
+		m.Set("id", id)
 		m.Set("case", name)
 		m.Set("ev", ev)
 		if r != nil {
@@ -241,26 +244,35 @@ func main() {
 		}
 		js.Global().Call("postMessage", m)
 	}
-	runTracked := func(exec runtime.Executor, c Case) Result {
-		progress(c.Name, "start", nil)
+	runTracked := func(exec runtime.Executor, i int, c Case) Result {
+		id := strconv.Itoa(i)
+		progress(id, c.Name, "start", nil)
 		r := runCase(exec, c)
-		progress(c.Name, "end", &r)
+		progress(id, c.Name, "end", &r)
 		return r
 	}
+	// The page opened "startup" at its load; the adapter and the executor are
+	// ready.
+	progress("startup", "startup", "end", nil)
 	var running sync.WaitGroup
 	for i, c := range cases {
 		i, c := i, c
 		if c.DelayMs > 0 {
+			did := "delay-" + strconv.Itoa(i)
+			progress(did, c.Name+" (delay)", "start", nil)
 			time.Sleep(time.Duration(c.DelayMs) * time.Millisecond)
+			progress(did, c.Name+" (delay)", "end", nil)
 		}
 		if c.Parallel {
 			running.Add(1)
-			go func() { defer running.Done(); rep.Results[i] = runTracked(exec, c) }()
+			go func() { defer running.Done(); rep.Results[i] = runTracked(exec, i, c) }()
 			continue
 		}
-		rep.Results[i] = runTracked(exec, c)
+		rep.Results[i] = runTracked(exec, i, c)
 	}
+	progress("report", "waiting for the parallel cases", "start", nil)
 	running.Wait()
+	progress("report", "waiting for the parallel cases", "end", nil)
 	rep.GPU = batchMod.Stats()
 	rep.ConfiguredSurfaces = webgpu.ConfiguredSurfaces()
 	post()

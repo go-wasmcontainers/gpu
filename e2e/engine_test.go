@@ -94,22 +94,32 @@ const w = new Worker("engine.js" + location.search);
 let g2;
 const ctx2d = () => g2 || (g2 = document.getElementById("c").getContext("2d", {willReadFrequently: true}));
 window.__surfaces = {events: [], frames: []};
-// The stall deadline: a case started and not ended within 60 s fails the run as
-// "stalled: <case>" (a hung case used to cost the test's whole 10 minutes with
-// no name on it: gpu#108).
-const open = {};
-setInterval(() => {
+// The stall deadline: a step (the startup, a case or its delay, the final
+// report) started and not ended within ?stall= milliseconds fails the run as
+// "stalled: <step>" (a hung case used to cost the test's whole 10 minutes with
+// no name on it: gpu#108). The default is the old 10 minutes: it must exceed a
+// container's own Timeout (2 minutes, internal/cmd/enginetest) plus a model's
+// fetch and sha256, so the engine's verdict is never pre-empted; a test that
+// knows its cases are short passes a smaller bound, and stall=0 turns it off.
+// Steps are keyed by the worker's unique id, not by name.
+const stallParam = new URLSearchParams(location.search).get("stall");
+const stallMs = stallParam === null ? 600000 : Number(stallParam);
+const open = {startup: {name: "startup", t: performance.now()}};
+if (stallMs > 0) setInterval(() => {
   if (window.__report !== undefined) return;
-  for (const c in open) if (performance.now() - open[c] > 60000) {
-    window.__report = JSON.stringify({error: "stalled: " + c});
+  for (const id in open) if (performance.now() - open[id].t > stallMs) {
+    window.__stalled = true;
+    window.__report = JSON.stringify({error: "stalled: " + open[id].name});
     return;
   }
-}, 1000);
+}, 250);
 w.onmessage = (e) => {
   const d = e.data;
   // The surfaces the page saw travel in the report too, for the lanes that read
-  // only the report (Firefox: TestSurfaceFrames).
+  // only the report (Firefox: TestSurfaceFrames). A stall already reported is
+  // not overwritten by a report that arrives after it.
   if (typeof d === "string") {
+    if (window.__stalled) return;
     try { const r = JSON.parse(d); r.surfaces = window.__surfaces; window.__report = JSON.stringify(r); } catch (_) { window.__report = d; }
     return;
   }
@@ -117,7 +127,7 @@ w.onmessage = (e) => {
   if (d && d.t === "progress") {
     // One line per case start and end, which the Go side logs as it arrives.
     console.log("progress " + JSON.stringify(d));
-    if (d.ev === "start") open[d.case] = performance.now(); else delete open[d.case];
+    if (d.ev === "start") open[d.id] = {name: d.case, t: performance.now()}; else delete open[d.id];
     return;
   }
   if (d && d.fail) { if (window.__report === undefined) window.__report = JSON.stringify({error: d.fail}); return; }
@@ -283,13 +293,12 @@ func TestContainersOnWebGPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var console []string
-	p.On("console", func(m playwright.ConsoleMessage) { console = append(console, m.Text()) })
+	console := watchConsole(t, p)
 	if _, err := p.Goto(fmt.Sprintf("http://localhost:%d/index.html%s", ln.Addr().(*net.TCPAddr).Port, q)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.WaitForFunction("() => window.__report !== undefined", nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(600000)}); err != nil {
-		t.Fatalf("%v\nconsole: %s", err, strings.Join(console, "\n"))
+		t.Fatalf("%v\nconsole: %s", err, console)
 	}
 	v, _ := p.Evaluate("window.__report")
 	var rep engineReport
@@ -297,7 +306,7 @@ func TestContainersOnWebGPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rep.Error != "" {
-		t.Fatalf("engine worker: %s\nconsole: %s", rep.Error, strings.Join(console, "\n"))
+		t.Fatalf("engine worker: %s\nconsole: %s", rep.Error, console)
 	}
 	// The page keeps talking to the worker after the report (a frame
 	// acknowledgement or an input event can still be in flight, as from a

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,6 +62,18 @@ func pageQuery(budgetMs, gpuTimeMs int) string {
 	return "?" + strings.Join(q, "&")
 }
 
+// withStall adds the page's stall deadline (?stall=, ms; 0 turns it off) to a
+// query that is "" or starts with "?". Without it the page uses 10 minutes,
+// which exceeds a container's own 2 minute Timeout, so the engine's verdict is
+// never pre-empted; a test whose cases are short asks for a tighter bound.
+func withStall(query string, ms int) string {
+	sep := "?"
+	if query != "" {
+		sep = "&"
+	}
+	return query + sep + "stall=" + strconv.Itoa(ms)
+}
+
 // runBatchCasesSanctions is runBatchCases for a test that expects exactly
 // `sanctions` GPU sanctions; any other number fails it (a sanction of
 // legitimate work is a false positive). The module's measured submit times
@@ -79,6 +92,24 @@ func runBatchCasesSanctions(t *testing.T, cases []engineCase, launch []string, q
 }
 
 func runBatchCasesRaw(t *testing.T, cases []engineCase, launch []string, query string) engineReport {
+	t.Helper()
+	v := runBatchCasesText(t, cases, launch, query)
+	var rep engineReport
+	if err := json.Unmarshal([]byte(v), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Error != "" {
+		t.Fatalf("engine worker: %s", rep.Error)
+	}
+	if len(rep.Results) != len(cases) {
+		t.Fatalf("%d results for %d cases", len(rep.Results), len(cases))
+	}
+	return rep
+}
+
+// runBatchCasesText builds the site, runs the cases and returns the page's
+// report text as it came, errors included.
+func runBatchCasesText(t *testing.T, cases []engineCase, launch []string, query string) string {
 	t.Helper()
 	root, err := filepath.Abs("..")
 	if err != nil {
@@ -111,17 +142,41 @@ func runBatchCasesRaw(t *testing.T, cases []engineCase, launch []string, query s
 	}))
 	v, version := fetchReport(t, port, reports, query, launch, 10*time.Minute)
 	t.Logf("browser %s", version)
+	return v
+}
+
+// TestStallDeadline: a step that outlasts ?stall= fails the run as
+// "stalled: <step>", and the worker's progress lines reach the test log. The
+// delay before the case is the stalled step (no GPU needed), and the report
+// the worker sends later must not overwrite the stall.
+func TestStallDeadline(t *testing.T) {
+	var mu sync.Mutex
+	var lines []string
+	progressSeen = func(s string) { mu.Lock(); lines = append(lines, s); mu.Unlock() }
+	t.Cleanup(func() { progressSeen = nil })
+	cases := []engineCase{
+		{Name: "quick", Module: "batchcompute.wasm"},
+		{Name: "slow", Module: "batchcompute.wasm", DelayMs: 4000},
+	}
+	v := runBatchCasesText(t, cases, launchFallbackArgs(), withStall(pageQuery(0, 0), 1500))
 	var rep engineReport
 	if err := json.Unmarshal([]byte(v), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Error != "" {
-		t.Fatalf("engine worker: %s", rep.Error)
+	if want := "stalled: slow (delay)"; rep.Error != want {
+		t.Fatalf("report error %q, want %q", rep.Error, want)
 	}
-	if len(rep.Results) != len(cases) {
-		t.Fatalf("%d results for %d cases", len(rep.Results), len(cases))
+	mu.Lock()
+	defer mu.Unlock()
+	var started bool
+	for _, l := range lines {
+		if strings.Contains(l, `"case":"quick"`) && strings.Contains(l, `"ev":"start"`) {
+			started = true
+		}
 	}
-	return rep
+	if !started {
+		t.Fatalf("no progress line for the case \"quick\" in the console: %q", lines)
+	}
 }
 
 // requireGPU fails the run when the adapter is a software one and the test
@@ -244,7 +299,9 @@ func TestBatchDeadline(t *testing.T) {
 		{Name: "after-refusals", Module: "batchcompute.wasm", Args: []string{"refusals"}, GPU: true},
 		{Name: "after-no-gpu", Module: "batchcompute.wasm"},
 	}
-	rep := runBatchCasesSanctions(t, cases, launchFallbackArgs(), pageQuery(0, 0), 1)
+	// 60 s: the cases total about 7 s, none has a victim (whose Safari retry
+	// window is 48 s+), and a hang is then a named "stalled: <case>" failure.
+	rep := runBatchCasesSanctions(t, cases, launchFallbackArgs(), withStall(pageQuery(0, 0), 60000), 1)
 	requireGPU(t, rep)
 	byName := map[string]int{}
 	for i, r := range rep.Results {
