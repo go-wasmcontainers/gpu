@@ -41,6 +41,12 @@ type Browser struct {
 	// NoLoopBudget turns layer 4 off: guest WGSL reaches the browser as the
 	// guest wrote it, bounded by the time budget only. For measurements.
 	NoLoopBudget bool
+	// RequestTimeout bounds one Open: its wait for the browser's adapter and
+	// device requests, and for an earlier request still pending (0: 30 s). A
+	// request that does not settle is an error from Open naming it
+	// (requestAdapter or requestDevice); the page's next request is not sent
+	// until the browser settles it (internal/adapter.Gate).
+	RequestTimeout time.Duration
 }
 
 // DefaultLoopWork is Browser.LoopWork's default.
@@ -60,7 +66,8 @@ var defaultLimits = map[string]uint64{
 
 // Open implements Provider.
 func (b Browser) Open(memory int64) (Device, error) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), b.requestTimeout())
+	defer cancel()
 	g, err := wg.Navigator()
 	if err != nil {
 		return nil, err
@@ -68,41 +75,15 @@ func (b Browser) Open(memory int64) (Device, error) {
 	if err := wg.InstallReplay(ctx, b.ReplayURL); err != nil {
 		return nil, fmt.Errorf("gpubatch: %w", err)
 	}
-	release, err := acquireAdapter(ctx)
+	// One adapter+device request of the page at a time, bounded, and the slot
+	// freed when the browser settles (internal/adapter/gate.go, gpu#108).
+	acq, err := adapter.Acquire(ctx, adapter.Default, func(stage func(string)) (*acquired, error) {
+		return b.request(g, memory, stage)
+	}, func(a *acquired) { a.dev.Destroy() })
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("gpubatch: open: %w", err) // ErrNoAdapter, ErrFallbackAdapter, or a request that did not settle
 	}
-	defer release() // one adapter/device request at a time (adaptergate.go)
-	ad, err := g.RequestAdapter(ctx, adapter.Options(b.AllowFallback))
-	if err != nil {
-		return nil, err // ErrNoAdapter, ErrFallbackAdapter
-	}
-	var features uint32
-	var req []wg.FeatureName
-	for _, f := range []struct {
-		name wg.FeatureName
-		bit  uint32
-	}{{wg.FeatureShaderF16, wgpubatch.FeatureShaderF16}, {"subgroups", wgpubatch.FeatureSubgroups}} {
-		if ad.HasFeature(f.name) {
-			req = append(req, f.name)
-			features |= f.bit
-		}
-	}
-	maxRead := b.MaxRead
-	if maxRead <= 0 {
-		maxRead = int(DefaultLimits.MaxRead)
-	}
-	q := &wg.Quota{MemoryBytes: memory, Pipelines: 256, ShaderBytes: 1 << 20, ReadBytes: maxRead, Features: req}
-	// One more storage buffer per stage than the default: the loop budget's
-	// flag, so that a shader that binds the 8 the capset reports can still
-	// be rewritten.
-	if !b.NoLoopBudget {
-		q.Limits = batch.RequiredLimits(ad)
-	}
-	dev, err := ad.RequestDevice(ctx, &wg.DeviceDescriptor{Label: "wasi_webgpu_batch", RequiredFeatures: req, RequiredLimits: q.Limits, Quota: q})
-	if err != nil {
-		return nil, err
-	}
+	ad, dev, features := acq.ad, acq.dev, acq.features
 	lim := func(name string) uint64 {
 		v, ok := ad.Limit(name)
 		if !ok {
@@ -132,6 +113,62 @@ func (b Browser) Open(memory int64) (Device, error) {
 		}
 	}()
 	return bd, nil
+}
+
+// requestTimeout is RequestTimeout, or the default.
+func (b Browser) requestTimeout() time.Duration {
+	if b.RequestTimeout > 0 {
+		return b.RequestTimeout
+	}
+	return adapter.DefaultTimeout
+}
+
+// acquired is what one gated acquisition returns.
+type acquired struct {
+	ad       *wg.Adapter
+	dev      *wg.Device
+	features uint32
+	q        *wg.Quota
+}
+
+// request is requestAdapter then requestDevice. It runs with a context that
+// does not end: the browser cannot cancel a promise, and the gate is freed
+// only when this function returns, that is when both have settled.
+func (b Browser) request(g *wg.GPU, memory int64, stage func(string)) (*acquired, error) {
+	ctx := context.Background()
+	stage("requestAdapter")
+	ad, err := g.RequestAdapter(ctx, adapter.Options(b.AllowFallback))
+	if err != nil {
+		return nil, err
+	}
+	var features uint32
+	var req []wg.FeatureName
+	for _, f := range []struct {
+		name wg.FeatureName
+		bit  uint32
+	}{{wg.FeatureShaderF16, wgpubatch.FeatureShaderF16}, {"subgroups", wgpubatch.FeatureSubgroups}} {
+		if ad.HasFeature(f.name) {
+			req = append(req, f.name)
+			features |= f.bit
+		}
+	}
+	maxRead := b.MaxRead
+	if maxRead <= 0 {
+		maxRead = int(DefaultLimits.MaxRead)
+	}
+	q := &wg.Quota{MemoryBytes: memory, Pipelines: 256, ShaderBytes: 1 << 20, ReadBytes: maxRead, Features: req}
+	// One more storage buffer per stage than the default: the loop budget's
+	// flag, so that a shader that binds the 8 the capset reports can still
+	// be rewritten.
+	if !b.NoLoopBudget {
+		q.Limits = batch.RequiredLimits(ad)
+	}
+	stage("requestDevice")
+	dev, err := ad.RequestDevice(ctx, &wg.DeviceDescriptor{Label: "wasi_webgpu_batch", RequiredFeatures: req, RequiredLimits: q.Limits, Quota: q})
+	if err != nil {
+		return nil, err
+	}
+	return &acquired{ad: ad, dev: dev, features: features, q: q}, nil
 }
 
 // browserLoss is when a device of this page was last lost to the browser (its
@@ -239,18 +276,19 @@ func (b Browser) drainOnce(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			release, err := acquireAdapter(ctx)
+			// The gate covers the two requests only; the pipeline and the
+			// submit below run after it is freed.
+			dev, err := adapter.Acquire(ctx, adapter.Default, func(stage func(string)) (*wg.Device, error) {
+				stage("requestAdapter")
+				ad, err := g.RequestAdapter(context.Background(), adapter.Options(b.AllowFallback))
+				if err != nil {
+					return nil, err
+				}
+				stage("requestDevice")
+				return ad.RequestDevice(context.Background(), &wg.DeviceDescriptor{Label: "wasi_webgpu_batch drain"})
+			}, func(d *wg.Device) { d.Destroy() })
 			if err != nil {
-				return err
-			}
-			defer release()
-			ad, err := g.RequestAdapter(ctx, adapter.Options(b.AllowFallback))
-			if err != nil {
-				return err
-			}
-			dev, err := ad.RequestDevice(ctx, &wg.DeviceDescriptor{Label: "wasi_webgpu_batch drain"})
-			if err != nil {
-				return err
+				return fmt.Errorf("gpubatch: drain probe: %w", err)
 			}
 			bgl, err := dev.CreateBindGroupLayout(wg.BindGroupLayoutDescriptor{Entries: []wg.BindGroupLayoutEntry{
 				{Binding: 0, Visibility: wg.ShaderStageCompute, Buffer: &wg.BufferBindingLayout{Type: wg.BufferBindingTypeStorage}}}})

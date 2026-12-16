@@ -399,7 +399,15 @@ func (s *session) Call(name string, a []any) (any, error) {
 		}
 		// A fallback adapter is refused unless allowed: a software
 		// adapter is not offered as a GPU.
-		ad, err := g.RequestAdapter(ctx, adapter.Options(s.b.AllowFallback))
+		// Through the page's gate (internal/adapter.Gate, gpu#108): the
+		// guest's adapter and device requests are two calls, so each is
+		// gated alone; a stall is "no adapter", never a hang.
+		bctx, cancel := context.WithTimeout(ctx, adapter.DefaultTimeout)
+		defer cancel()
+		ad, err := adapter.Acquire(bctx, adapter.Default, func(stage func(string)) (*wg.Adapter, error) {
+			stage("requestAdapter")
+			return g.RequestAdapter(context.Background(), adapter.Options(s.b.AllowFallback))
+		}, nil)
 		if err != nil {
 			return nil, nil
 		}
@@ -436,7 +444,12 @@ func (s *session) Call(name string, a []any) (any, error) {
 			host = batch.RequiredLimits(ad)
 			s.quota.Limits = host
 		}
-		dev, err := ad.RequestDevice(ctx, &wg.DeviceDescriptor{Quota: s.quota, RequiredLimits: host})
+		bctx, cancel := context.WithTimeout(ctx, adapter.DefaultTimeout)
+		defer cancel()
+		dev, err := adapter.Acquire(bctx, adapter.Default, func(stage func(string)) (*wg.Device, error) {
+			stage("requestDevice")
+			return ad.RequestDevice(context.Background(), &wg.DeviceDescriptor{Quota: s.quota, RequiredLimits: host})
+		}, func(d *wg.Device) { d.Destroy() })
 		if err != nil {
 			return errRecord(1, err.Error()), nil
 		}
