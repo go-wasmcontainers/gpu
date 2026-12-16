@@ -150,7 +150,7 @@ func runLLMCases(t *testing.T, env llmEnv, cases []engineCase, extraArgs []strin
 	}
 	// Chromium (Playwright), real Firefox or Safari, as in the batch lanes
 	// (GPU_E2E_BROWSER); the page posts its report to the server.
-	v, version := fetchReport(t, port, reports, pageQuery(0, 0), extraArgs, 30*time.Minute)
+	v, version := fetchReport(t, port, reports, withStall(pageQuery(0, 0), 0), extraArgs, 30*time.Minute)
 	t.Logf("browser %s", version)
 	var rep engineReport
 	if err := json.Unmarshal([]byte(v), &rep); err != nil {
