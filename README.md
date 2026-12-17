@@ -73,6 +73,17 @@ host replays it on one WebGPU device per container, then fills the read window
 [docs/llm-design.md](docs/llm-design.md) (small language models inside a
 container); this is its blocks M3 to M6.
 
+- **Adapter requests** (`requestAdapter` / `requestDevice`) go through one
+  shared gate (`internal/adapter`): never two at once. A request that does not
+  settle within `Browser.RequestTimeout` (default 30 s) makes `Open` return an
+  error naming the stalled step; the gate is freed only when the browser
+  request settles. Once a request is past its deadline and still outstanding
+  the gate is wedged: every later `Open` or drain probe fails at once, not
+  after another timeout, with an error satisfying
+  `errors.Is(err, gpubatch.ErrWedged)`. The browser owns that request, so the
+  page has no GPU until it reloads; the engine should report that, not retry.
+  If the browser does settle late, the gate recovers and the late device is
+  destroyed.
 - **Host module** `wasi_webgpu_batch`, `gpubatch.HostModules(gpubatch.Browser{})`:
   `caps(buf, len)` writes the capset (version 2: stream version, `max_frame`
   32 MiB, `max_objects` 4096, the GPU memory grant, `shader-f16` and
