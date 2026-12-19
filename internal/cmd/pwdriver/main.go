@@ -1,37 +1,44 @@
 // Command pwdriver prints the Playwright driver version that a playwright-go
-// module version embeds: playwright-go v0.MMNN.P embeds driver 1.MM.N
-// (v0.6201.1 -> 1.62.1, v0.6401.0 -> 1.64.1). CI derives the driver it
-// downloads from go.mod with it, so a playwright-go bump can never leave the
-// driver behind (gpu#19). Anything that is not exactly that form is refused
-// with exit status 1, instead of yielding an empty or wrong driver version
-// (gpu#102).
+// module embeds. It reads it from the module's own source: the constant
+// playwrightCliVersion in run.go of the directory given as its argument (CI
+// passes `go list -m -f '{{.Dir}}' github.com/mxschmitt/playwright-go`).
+//
+// The version number of the module does NOT determine it: v0.6100.0 embeds
+// 1.61.1 and v0.4902.0 embeds 1.49.1, not the 1.61.0 and 1.49.2 that a rule
+// "v0.MMNN.P -> 1.MM.N" would give. So the constant is the only source, and
+// anything that does not look like it is refused with exit status 1 (a
+// moved constant or a changed layout fails the step loudly instead of
+// yielding an empty or wrong driver version, gpu#19, gpu#102).
 package main
 
 import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 )
 
 var osExit = os.Exit
 
-var versionRe = regexp.MustCompile(`^v0\.([0-9]{2})([0-9]{2})\.([0-9]+)$`)
+var cliVersionRe = regexp.MustCompile(`(?m)^\s*playwrightCliVersion\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$`)
 
-// driverVersion returns the driver version of a playwright-go version.
-func driverVersion(v string) (string, error) {
-	m := versionRe.FindStringSubmatch(v)
-	if m == nil {
-		return "", fmt.Errorf("pwdriver: %q is not a playwright-go version v0.MMNN.P", v)
+// driverVersion returns the driver version embedded by the module at dir.
+func driverVersion(dir string) (string, error) {
+	src, err := os.ReadFile(filepath.Join(dir, "run.go"))
+	if err != nil {
+		return "", fmt.Errorf("pwdriver: %w", err)
 	}
-	// The pattern guarantees two digits: no parse error is possible.
-	minor := int(m[2][0]-'0')*10 + int(m[2][1]-'0')
-	return fmt.Sprintf("1.%s.%d", m[1], minor), nil
+	m := cliVersionRe.FindAllSubmatch(src, 2)
+	if len(m) != 1 {
+		return "", fmt.Errorf("pwdriver: %s: want exactly one playwrightCliVersion = \"X.Y.Z\", found %d", filepath.Join(dir, "run.go"), len(m))
+	}
+	return string(m[0][1]), nil
 }
 
 func run(args []string, out, errw io.Writer) int {
 	if len(args) != 1 {
-		fmt.Fprintln(errw, "usage: pwdriver <playwright-go version, e.g. v0.6401.0>")
+		fmt.Fprintln(errw, "usage: pwdriver <playwright-go module directory>")
 		return 2
 	}
 	d, err := driverVersion(args[0])

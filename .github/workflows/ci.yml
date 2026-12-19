@@ -183,7 +183,7 @@ jobs:
       - if: matrix.goos == 'js'
         run: |
           go -C "${{ github.workspace }}/tools/gotest" install github.com/go-fleettools/fleettools/cmd/gotest
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 "$(go env GOPATH)/bin/gotest" -timeout 2m -run 'TestAcquireNeverSettlingIsBounded|TestWaiterTimesOutOnAnOutstandingRequest|TestWaiterOutlastsAnAbandonedHolder|TestLateAbandonerDoesNotWedgeALaterHolder|TestEndedContextOnAFreeGate|TestAcquireSerialises|TestOpenStallIsBoundedAndNeverOverlaps|TestOpenRequestDeviceStall|TestOpenRequestDeviceRejected|TestDrainErrorPath|TestDrainNoAdapter|TestDrainStall' -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 "$(go env GOPATH)/bin/gotest" -timeout 2m -run 'TestAcquireNeverSettlingIsBounded|TestWaiterTimesOutOnAnOutstandingRequest|TestWaiterOutlastsAnAbandonedHolder|TestLateAbandonerDoesNotWedgeALaterHolder|TestEndedContextOnAFreeGate|TestContextEndingAfterTheUpfrontCheck|TestDrainRetryKeepsTheRealRefusal|TestDrainRetryKeepsTheGateAnswer|TestDrainRetryRefusalAtTheDeadline|TestDrainRetryWaitCut|TestDrainRetryNoRealAnswer|TestDrainRetrySucceedsAfterRefusals|TestAcquireSerialises|TestOpenStallIsBoundedAndNeverOverlaps|TestOpenRequestDeviceStall|TestOpenRequestDeviceRejected|TestDrainErrorPath|TestDrainNoAdapter|TestDrainStall' -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
 
   # The WebGPU wasi-nn backend in a real browser worker, on the ONNX node
   # tests and MNIST-12 (e2e/webgpu_test.go). The macOS lane must get a GPU
@@ -219,14 +219,15 @@ jobs:
         run: |
           echo "PLAYWRIGHT_DRIVER_PATH=$RUNNER_TEMP/pwdriver" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_NODEJS_PATH=$(command -v node)" >> "$GITHUB_ENV"
-          # The driver version follows go.mod: playwright-go v0.MMNN.P embeds
-          # driver 1.MM.N (v0.6201.1 -> 1.62.1, v0.6401.0 -> 1.64.1), so a
+          # The driver version follows go.mod, read from the pinned module's own
+          # source (playwrightCliVersion in run.go): the module version does not
+          # determine it (v0.6100.0 embeds 1.61.1, v0.4902.0 embeds 1.49.1), so a
           # playwright-go bump can never leave the driver behind (gpu#19).
-          # The parsing is Go (internal/cmd/pwdriver, tested): a malformed
-          # version fails the step instead of yielding an empty driver (#102).
+          # The parsing is Go (internal/cmd/pwdriver, tested): a moved constant
+          # fails the step instead of yielding an empty driver (#102).
           set -eu
           pwgo="$(go list -m -f '{{.Version}}' github.com/mxschmitt/playwright-go)"
-          pwdrv="$(go run ./internal/cmd/pwdriver "$pwgo")"
+          pwdrv="$(go run ./internal/cmd/pwdriver "$(go list -m -f '{{.Dir}}' github.com/mxschmitt/playwright-go)")"
           echo "playwright-go $pwgo -> driver $pwdrv"
           "$(go -C "${{ github.workspace }}/tools/site" tool -n github.com/go-wasmcontainers/playground/cmd/site)" playwright-driver --version "$pwdrv" --dir "$RUNNER_TEMP/pwdriver"
           PLAYWRIGHT_DRIVER_PATH="$RUNNER_TEMP/pwdriver" PLAYWRIGHT_NODEJS_PATH="$(command -v node)" \

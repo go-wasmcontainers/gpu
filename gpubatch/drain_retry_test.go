@@ -3,6 +3,8 @@ package gpubatch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,6 +35,43 @@ func TestDrainRetryKeepsTheRealRefusal(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want it to match the context error too", err)
+	}
+}
+
+// TestDrainRetryKeepsTheGateAnswer: the last attempt meets the gate, whose
+// answers (ErrWedged here) also wrap the context's error. They must survive
+// next to the earlier refusal (gpu#123 review).
+func TestDrainRetryKeepsTheGateAnswer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	err := drainRetry(ctx, time.Millisecond, func(ctx context.Context) error {
+		calls++
+		if calls == 1 {
+			return errRefused
+		}
+		cancel()
+		return fmt.Errorf("%w (requestDevice): %w", ErrWedged, ctx.Err())
+	})
+	if !errors.Is(err, ErrWedged) || !errors.Is(err, errRefused) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want ErrWedged, the earlier refusal and context.Canceled", err)
+	}
+	if !strings.Contains(err.Error(), "requestDevice") {
+		t.Fatalf("err = %v, want the stuck step named", err)
+	}
+}
+
+// TestDrainRetryRefusalAtTheDeadline: a real refusal returned just as the
+// context ends also matches the context's error, as the doc says.
+func TestDrainRetryRefusalAtTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := drainRetry(ctx, time.Millisecond, func(context.Context) error {
+		cancel()
+		return errRefused
+	})
+	if !errors.Is(err, errRefused) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the refusal and context.Canceled", err)
 	}
 }
 

@@ -89,11 +89,21 @@ func (g *Gate) setStage(s string) {
 // is still waiting.
 //
 // ctx bounds the caller: it limits the wait for the gate and the wait for fn.
-// A ctx that has ended when Acquire is called, or that ends while the gate is
-// free (checked again after the select, which picks at random among ready
-// cases), returns its error (wrapped, neither ErrWaitTimeout nor ErrWedged)
-// and starts no request: nobody was waited for. A wedged gate is the one
-// exception: it answers ErrWedged first, with no ctx error.
+// A ctx that has ended when Acquire is called returns "context ended before the
+// request started" (wrapping its error, neither ErrWaitTimeout nor ErrWedged)
+// and starts no request; the same holds when it ends while the gate is free
+// (checked again after the select, which picks at random among ready cases).
+// Exceptions, stated exactly:
+//   - A wedged gate seen on entry answers ErrWedged first, with no ctx error.
+//     A holder abandoned DURING the wait gives ErrWedged WITH the ctx error.
+//   - The slot is held for an instant by an ended caller's own probe (below),
+//     so another ended caller can find the gate busy in that instant and get
+//     ErrWaitTimeout although no request ever started: a mislabel, harmless
+//     (both mean "retry later") and not worth a lock across the select.
+//   - A waiter whose holder settles just as its ctx ends gets "context ended
+//     before the request started", not ErrWaitTimeout: it did wait, but the
+//     gate was free when it was counted out.
+//
 // If fn returns after the caller gave up, its value is passed to discard (to
 // destroy a device nobody will use).
 func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T, error), discard func(T)) (T, error) {
@@ -121,7 +131,8 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 		}
 	case <-ctx.Done():
 		// The gate may be free all the same (select chose at random): then
-		// nobody was waited for, and this is not ErrWaitTimeout.
+		// no request is started for a caller that is gone, and this is
+		// not ErrWaitTimeout (see the list above Acquire for the races).
 		select {
 		case g.slot <- struct{}{}:
 			<-g.slot
