@@ -68,18 +68,31 @@ func driverVersion(dir string) (string, error) {
 			}
 		}
 	}
+	var only ast.Expr // nil when nothing was found; no index to run off
+	for _, e := range found {
+		only = e
+	}
 	if len(found) != 1 {
 		return "", fmt.Errorf("pwdriver: %s: want exactly one %s = \"X.Y.Z\", found %d", path, cliVersionName, len(found))
 	}
-	lit, ok := found[0].(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
+	v, ok := stringLiteral(only)
+	if !ok {
 		return "", fmt.Errorf("pwdriver: %s: %s is not a string literal", path, cliVersionName)
 	}
-	v, err := strconv.Unquote(lit.Value)
-	if err != nil || !versionRe.MatchString(v) {
-		return "", fmt.Errorf("pwdriver: %s: %s = %s is not X.Y.Z", path, cliVersionName, lit.Value)
+	if !versionRe.MatchString(v) {
+		return "", fmt.Errorf("pwdriver: %s: %s = %q is not X.Y.Z", path, cliVersionName, v)
 	}
 	return v, nil
+}
+
+// stringLiteral returns the value of e when it is a plain string literal.
+func stringLiteral(e ast.Expr) (string, bool) {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	v, err := strconv.Unquote(lit.Value)
+	return v, err == nil
 }
 
 func run(args []string, out, errw io.Writer) int {

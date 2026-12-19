@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,10 +38,10 @@ func TestDriverVersionReadsTheConstant(t *testing.T) {
 // declarations: a commented-out older value or a mention in prose is ignored.
 func TestDriverVersionOneLineAndComments(t *testing.T) {
 	for name, tc := range map[string]struct{ src, want string }{
-		"one line": {"package playwright\n\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
-		"line comment": {"package playwright\n\n// const playwrightCliVersion = \"1.40.0\"\nconst playwrightCliVersion = \"1.49.1\" // was \"1.40.0\"\n", "1.49.1"},
-		"block comment": {"package playwright\n\n/*\nconst playwrightCliVersion = \"1.40.0\"\n*/\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
-		"two names": {"package playwright\n\nconst a, playwrightCliVersion = \"9.9.9\", \"1.49.1\"\n", "1.49.1"},
+		"one line":                  {"package playwright\n\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
+		"line comment":              {"package playwright\n\n// const playwrightCliVersion = \"1.40.0\"\nconst playwrightCliVersion = \"1.49.1\" // was \"1.40.0\"\n", "1.49.1"},
+		"block comment":             {"package playwright\n\n/*\nconst playwrightCliVersion = \"1.40.0\"\n*/\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
+		"two names":                 {"package playwright\n\nconst a, playwrightCliVersion = \"9.9.9\", \"1.49.1\"\n", "1.49.1"},
 		"a var is not the constant": {"package playwright\n\nvar playwrightCliVersion = \"9.9.9\"\n\nconst playwrightCliVersion2 = \"8.8.8\"\n\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
 	} {
 		got, err := driverVersion(module(t, tc.src))
@@ -53,16 +54,27 @@ func TestDriverVersionOneLineAndComments(t *testing.T) {
 // Only a comment, a value that is not a plain string literal, or a file that
 // is not Go gives no version.
 func TestDriverVersionRefusesWhatIsNotADeclaration(t *testing.T) {
-	for name, src := range map[string]string{
-		"only a comment":       "package playwright\n\n// const playwrightCliVersion = \"1.49.1\"\n",
-		"computed":             "package playwright\n\nconst playwrightCliVersion = \"1.49\" + \".1\"\n",
-		"a number":             "package playwright\n\nconst playwrightCliVersion = 1\n",
-		"a different constant": "package playwright\n\nconst playwrightCliVersionX = \"1.49.1\"\n",
-		"two lines apart":      "package playwright\n\nconst playwrightCliVersion = \"1.49.1\"\nconst (\n\tplaywrightCliVersion = \"1.49.1\"\n)\n",
-		"not go":               "playwrightCliVersion = \"1.49.1\"\n",
+	// Each refusal is asserted by its own words, so one guard cannot stand in
+	// for another.
+	const exactlyOne, notString, notXYZ = "want exactly one", "not a string literal", "is not X.Y.Z"
+	for name, tc := range map[string]struct{ src, why string }{
+		"only a comment":       {"package playwright\n\n// const playwrightCliVersion = \"1.49.1\"\n", exactlyOne},
+		"a different constant": {"package playwright\n\nconst playwrightCliVersionX = \"1.49.1\"\n", exactlyOne},
+		"two lines apart":      {"package playwright\n\nconst playwrightCliVersion = \"1.49.1\"\nconst (\n\tplaywrightCliVersion = \"1.49.1\"\n)\n", exactlyOne},
+		"computed":             {"package playwright\n\nconst playwrightCliVersion = \"1.49\" + \".1\"\n", notString},
+		"a number":             {"package playwright\n\nconst playwrightCliVersion = 1\n", notString},
+		"no value of its own":  {"package playwright\n\nconst (\n\ta = \"1.2.3\"\n\tplaywrightCliVersion\n)\n", notString},
+		"a character":          {"package playwright\n\nconst playwrightCliVersion = '1'\n", notString},
+		"not X.Y.Z":            {"package playwright\n\nconst playwrightCliVersion = \"1.49\"\n", notXYZ},
+		"not go":               {"playwrightCliVersion = \"1.49.1\"\n", "expected 'package'"},
 	} {
-		if got, err := driverVersion(module(t, src)); err == nil {
+		got, err := driverVersion(module(t, tc.src))
+		if err == nil {
 			t.Errorf("%s: driverVersion = %q, want an error", name, got)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: error %q, want it to say %q", name, err, tc.why)
 		}
 	}
 }
