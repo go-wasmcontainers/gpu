@@ -278,9 +278,12 @@ jobs:
   # (M5) is Metal, so the job runs on macOS. Blocking since v0.45.9: the
   # probe, every batch test, and the ONNX cases pass. TestBatchFallbackRefused
   # skips: the engine has no software adapter to refuse. TestBatchRender is
-  # skipped here only: the engine's GPUDevice has no createTexture or render
-  # pipelines yet (go-webengine/engine#415, measured on v0.45.9); remove the
-  # -skip when that lands.
+  # skipped here only: the engine refuses createRenderPipeline with an
+  # explicit GPUPipelineLayout ("an explicit GPUPipelineLayout is not
+  # supported for a render pipeline", measured with engine v0.51.0, the
+  # version pinned in e2e/webengine/go.mod). engine#415 (createTexture) is
+  # closed and is no longer the reason. Remove the -skip when explicit
+  # layouts are supported for render pipelines.
   webgpu-webengine:
     name: go-webengine e2e
     runs-on: macos-latest
