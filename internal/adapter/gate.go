@@ -81,12 +81,6 @@ func (g *Gate) setStage(s string) {
 	g.mu.Unlock()
 }
 
-func (g *Gate) pending() string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.stage
-}
-
 // Acquire runs fn, the request(s) of one acquisition, with the gate held.
 // fn must not take a context that ends early: the browser cannot cancel a
 // promise, so fn runs to the settle of its requests, in its own goroutine,
@@ -95,9 +89,11 @@ func (g *Gate) pending() string {
 // is still waiting.
 //
 // ctx bounds the caller: it limits the wait for the gate and the wait for fn.
-// A ctx that has already ended when Acquire is called returns its error at
-// once (wrapped, neither ErrWaitTimeout nor ErrWedged): nobody was waited for
-// and no request starts, whether or not the gate is free.
+// A ctx that has ended when Acquire is called, or that ends while the gate is
+// free (checked again after the select, which picks at random among ready
+// cases), returns its error (wrapped, neither ErrWaitTimeout nor ErrWedged)
+// and starts no request: nobody was waited for. A wedged gate is the one
+// exception: it answers ErrWedged first, with no ctx error.
 // If fn returns after the caller gave up, its value is passed to discard (to
 // destroy a device nobody will use).
 func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T, error), discard func(T)) (T, error) {
@@ -108,12 +104,30 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 	// A context that already ended is the caller's own: nobody was waited for,
 	// so this is neither ErrWaitTimeout nor a request started. Deciding it here
 	// keeps the select below from choosing at random on a free gate.
-	if err := ctx.Err(); err != nil {
-		return zero, fmt.Errorf("adapter: context ended before the request started: %w", err)
+	errEnded := func() error {
+		return fmt.Errorf("adapter: context ended before the request started: %w", ctx.Err())
+	}
+	if ctx.Err() != nil {
+		return zero, errEnded()
 	}
 	select {
 	case g.slot <- struct{}{}:
+		// The context may have ended between the check above and now, and
+		// select picks at random among ready cases: do not start a request
+		// for a caller who is already gone.
+		if ctx.Err() != nil {
+			<-g.slot
+			return zero, errEnded()
+		}
 	case <-ctx.Done():
+		// The gate may be free all the same (select chose at random): then
+		// nobody was waited for, and this is not ErrWaitTimeout.
+		select {
+		case g.slot <- struct{}{}:
+			<-g.slot
+			return zero, errEnded()
+		default:
+		}
 		// The holder is within its own deadline, or it was abandoned between
 		// our first check and now: re-read, so ErrWedged is only ever said of
 		// a request a caller really gave up on.
