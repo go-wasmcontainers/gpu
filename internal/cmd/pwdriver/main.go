@@ -25,6 +25,11 @@ var cliVersionRe = regexp.MustCompile(`(?m)^\s*playwrightCliVersion\s*=\s*"([0-9
 
 // driverVersion returns the driver version embedded by the module at dir.
 func driverVersion(dir string) (string, error) {
+	if dir == "" {
+		// `go list -m -f '{{.Dir}}'` prints an empty line for a module that
+		// is not downloaded: refuse it rather than read ./run.go.
+		return "", fmt.Errorf("pwdriver: empty module directory (module not downloaded?)")
+	}
 	src, err := os.ReadFile(filepath.Join(dir, "run.go"))
 	if err != nil {
 		return "", fmt.Errorf("pwdriver: %w", err)

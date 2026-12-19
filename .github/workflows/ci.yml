@@ -227,6 +227,8 @@ jobs:
           # fails the step instead of yielding an empty driver (#102).
           set -eu
           pwgo="$(go list -m -f '{{.Version}}' github.com/mxschmitt/playwright-go)"
+          # go list -m leaves Dir empty until the module is downloaded.
+          go mod download github.com/mxschmitt/playwright-go
           pwdrv="$(go run ./internal/cmd/pwdriver "$(go list -m -f '{{.Dir}}' github.com/mxschmitt/playwright-go)")"
           echo "playwright-go $pwgo -> driver $pwdrv"
           "$(go -C "${{ github.workspace }}/tools/site" tool -n github.com/go-wasmcontainers/playground/cmd/site)" playwright-driver --version "$pwdrv" --dir "$RUNNER_TEMP/pwdriver"

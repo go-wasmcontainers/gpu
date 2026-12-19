@@ -50,6 +50,15 @@ func TestDriverVersionReportsAnUnreadableFile(t *testing.T) {
 	}
 }
 
+// An empty directory (a module that is not downloaded) never falls back to
+// the working directory: run.go there would otherwise be read.
+func TestDriverVersionRefusesAnEmptyDirectory(t *testing.T) {
+	t.Chdir(module(t, "package playwright\nconst (\n\tplaywrightCliVersion = \"1.64.1\"\n)\n"))
+	if got, err := driverVersion(""); err == nil {
+		t.Errorf("driverVersion(\"\") = %q, want an error", got)
+	}
+}
+
 func TestDriverVersionRefuses(t *testing.T) {
 	for name, src := range map[string]string{
 		"malformed": "package playwright\nconst (\n\tplaywrightCliVersion = \"1.6x.1\"\n)\n",
