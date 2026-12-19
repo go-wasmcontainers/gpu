@@ -33,6 +33,40 @@ func TestDriverVersionReadsTheConstant(t *testing.T) {
 	}
 }
 
+// The one-line constant of v0.4902.0 is read, and comments are not
+// declarations: a commented-out older value or a mention in prose is ignored.
+func TestDriverVersionOneLineAndComments(t *testing.T) {
+	for name, tc := range map[string]struct{ src, want string }{
+		"one line": {"package playwright\n\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
+		"line comment": {"package playwright\n\n// const playwrightCliVersion = \"1.40.0\"\nconst playwrightCliVersion = \"1.49.1\" // was \"1.40.0\"\n", "1.49.1"},
+		"block comment": {"package playwright\n\n/*\nconst playwrightCliVersion = \"1.40.0\"\n*/\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
+		"two names": {"package playwright\n\nconst a, playwrightCliVersion = \"9.9.9\", \"1.49.1\"\n", "1.49.1"},
+		"a var is not the constant": {"package playwright\n\nvar playwrightCliVersion = \"9.9.9\"\n\nconst playwrightCliVersion2 = \"8.8.8\"\n\nconst playwrightCliVersion = \"1.49.1\"\n", "1.49.1"},
+	} {
+		got, err := driverVersion(module(t, tc.src))
+		if err != nil || got != tc.want {
+			t.Errorf("%s: driverVersion = %q, %v; want %q", name, got, err, tc.want)
+		}
+	}
+}
+
+// Only a comment, a value that is not a plain string literal, or a file that
+// is not Go gives no version.
+func TestDriverVersionRefusesWhatIsNotADeclaration(t *testing.T) {
+	for name, src := range map[string]string{
+		"only a comment":       "package playwright\n\n// const playwrightCliVersion = \"1.49.1\"\n",
+		"computed":             "package playwright\n\nconst playwrightCliVersion = \"1.49\" + \".1\"\n",
+		"a number":             "package playwright\n\nconst playwrightCliVersion = 1\n",
+		"a different constant": "package playwright\n\nconst playwrightCliVersionX = \"1.49.1\"\n",
+		"two lines apart":      "package playwright\n\nconst playwrightCliVersion = \"1.49.1\"\nconst (\n\tplaywrightCliVersion = \"1.49.1\"\n)\n",
+		"not go":               "playwrightCliVersion = \"1.49.1\"\n",
+	} {
+		if got, err := driverVersion(module(t, src)); err == nil {
+			t.Errorf("%s: driverVersion = %q, want an error", name, got)
+		}
+	}
+}
+
 // A missing, moved, duplicated or malformed constant is refused, none yields
 // a driver version.
 func TestDriverVersionRefusesTwoConstants(t *testing.T) {

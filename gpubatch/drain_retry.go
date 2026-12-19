@@ -12,7 +12,9 @@ import (
 // sign that the GPU has not drained.
 //
 // When ctx ends, the error returned matches the context's error AND the real
-// answers with errors.Is, and loses none of them:
+// answers with errors.Is. Of the attempts' refusals only the latest one is kept
+// (an earlier one is replaced by a later one, not accumulated), so the error
+// carries these answers:
 //   - the last attempt's own error (a gate answer such as ErrWedged,
 //     ErrWaitTimeout or "requestDevice did not settle" also wraps the
 //     context's error, and says why the drain stopped);
