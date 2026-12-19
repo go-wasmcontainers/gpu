@@ -13,15 +13,21 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 )
 
 var osExit = os.Exit
 
-var cliVersionRe = regexp.MustCompile(`(?m)^\s*playwrightCliVersion\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$`)
+const cliVersionName = "playwrightCliVersion"
+
+var versionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // driverVersion returns the driver version embedded by the module at dir.
 func driverVersion(dir string) (string, error) {
@@ -30,15 +36,62 @@ func driverVersion(dir string) (string, error) {
 		// is not downloaded: refuse it rather than read ./run.go.
 		return "", fmt.Errorf("pwdriver: empty module directory (module not downloaded?)")
 	}
-	src, err := os.ReadFile(filepath.Join(dir, "run.go"))
+	path := filepath.Join(dir, "run.go")
+	src, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("pwdriver: %w", err)
 	}
-	m := cliVersionRe.FindAllSubmatch(src, 2)
-	if len(m) != 1 {
-		return "", fmt.Errorf("pwdriver: %s: want exactly one playwrightCliVersion = \"X.Y.Z\", found %d", filepath.Join(dir, "run.go"), len(m))
+	// The file is parsed, not searched: a comment that mentions the constant
+	// is not a declaration, and the one-line form `const playwrightCliVersion
+	// = "X.Y.Z"` is as good as the grouped one.
+	f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
+	if err != nil {
+		return "", fmt.Errorf("pwdriver: %w", err)
 	}
-	return string(m[0][1]), nil
+	var found []ast.Expr
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, s := range gd.Specs {
+			vs := s.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				if n.Name != cliVersionName {
+					continue
+				}
+				var v ast.Expr // nil: declared without a value of its own
+				if i < len(vs.Values) {
+					v = vs.Values[i]
+				}
+				found = append(found, v)
+			}
+		}
+	}
+	var only ast.Expr // nil when nothing was found; no index to run off
+	for _, e := range found {
+		only = e
+	}
+	if len(found) != 1 {
+		return "", fmt.Errorf("pwdriver: %s: want exactly one %s = \"X.Y.Z\", found %d", path, cliVersionName, len(found))
+	}
+	v, ok := stringLiteral(only)
+	if !ok {
+		return "", fmt.Errorf("pwdriver: %s: %s is not a string literal", path, cliVersionName)
+	}
+	if !versionRe.MatchString(v) {
+		return "", fmt.Errorf("pwdriver: %s: %s = %q is not X.Y.Z", path, cliVersionName, v)
+	}
+	return v, nil
+}
+
+// stringLiteral returns the value of e when it is a plain string literal.
+func stringLiteral(e ast.Expr) (string, bool) {
+	if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+		v, err := strconv.Unquote(lit.Value)
+		return v, err == nil
+	}
+	return "", false
 }
 
 func run(args []string, out, errw io.Writer) int {
