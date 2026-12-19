@@ -124,6 +124,10 @@ jobs:
           "$BIN/govulncheck" -format json github.com/go-fleettools/fleettools/cmd/vulngate > /tmp/vuln-vg.json || true
           test -s /tmp/vuln-vg.json || { echo "::error::govulncheck wrote nothing for tools/vulngate"; exit 1; }
           "$BIN/vulngate" --go "$(go env GOVERSION)" /tmp/vuln-vg.json
+          cd "${{ github.workspace }}/tools/gotest"
+          "$BIN/govulncheck" -format json github.com/go-fleettools/fleettools/cmd/gotest > /tmp/vuln-gt.json || true
+          test -s /tmp/vuln-gt.json || { echo "::error::govulncheck wrote nothing for tools/gotest"; exit 1; }
+          "$BIN/vulngate" --go "$(go env GOVERSION)" /tmp/vuln-gt.json
 
   # The shipped e2e/webengine build is darwin/arm64 with cgo: scan exactly
   # that, natively, so the cgo files the Linux cross-scan skips are judged.
@@ -175,13 +179,11 @@ jobs:
       # Removing or renaming one of the tests that hold the gate's contract
       # must fail CI: gotest exits 1 naming every -run alternative that
       # matched no test (go test alone prints ok), and -v lists what ran.
-      # (-run must come before the packages and stay unanchored: measured,
-      # gotest does not read it otherwise. A t.Skip is still a match; none of
-      # these tests skips.)
+      # (A t.Skip is still a match; none of these tests skips.)
       - if: matrix.goos == 'js'
         run: |
           go -C "${{ github.workspace }}/tools/gotest" install github.com/go-fleettools/fleettools/cmd/gotest
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 "$(go env GOPATH)/bin/gotest" -timeout 2m -run 'TestAcquireNeverSettlingIsBounded|TestWaiterTimesOutOnAnOutstandingRequest|TestLateAbandonerDoesNotWedgeALaterHolder|TestAcquireSerialises|TestOpenStallIsBoundedAndNeverOverlaps|TestOpenRequestDeviceStall|TestOpenRequestDeviceRejected|TestDrainErrorPath|TestDrainNoAdapter|TestDrainStall' -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 "$(go env GOPATH)/bin/gotest" -timeout 2m -run 'TestAcquireNeverSettlingIsBounded|TestWaiterTimesOutOnAnOutstandingRequest|TestWaiterOutlastsAnAbandonedHolder|TestLateAbandonerDoesNotWedgeALaterHolder|TestEndedContextOnAFreeGate|TestAcquireSerialises|TestOpenStallIsBoundedAndNeverOverlaps|TestOpenRequestDeviceStall|TestOpenRequestDeviceRejected|TestDrainErrorPath|TestDrainNoAdapter|TestDrainStall' -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
 
   # The WebGPU wasi-nn backend in a real browser worker, on the ONNX node
   # tests and MNIST-12 (e2e/webgpu_test.go). The macOS lane must get a GPU
@@ -273,7 +275,7 @@ jobs:
           cat "$RUNNER_TEMP/e2e.log"
           exit $status
 
-  # go-webengine (pure-Go engine of the go-webengine org, engine v0.45.9,
+  # go-webengine (pure-Go engine of the go-webengine org, engine v0.51.0,
   # pinned in e2e/webengine/go.mod, a module of its own). Its navigator.gpu
   # (M5) is Metal, so the job runs on macOS. Blocking since v0.45.9: the
   # probe, every batch test, and the ONNX cases pass. TestBatchFallbackRefused

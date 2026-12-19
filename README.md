@@ -79,8 +79,10 @@ container); this is its blocks M3 to M6.
   error naming the stalled step; the gate is freed only when the browser
   request settles. Two distinct errors, both tested with `errors.Is`:
   - `gpubatch.ErrWedged`: a caller gave up on a request at its deadline and
-    the browser has still not settled it. Every later `Open` or drain probe
-    fails at once, not after another timeout. The browser owns that request,
+    the browser has still not settled it. Every later `Open` fails at once,
+    not after another timeout. `Browser.Drain` retries a refused probe every
+    100 ms, `ErrWedged` included, and returns it only when its own timeout
+    ends (30 s by default), so it does not fail at once. The browser owns that request,
     so the page has no GPU until it reloads; the engine should report that,
     not retry. If the browser does settle late, the gate recovers and the
     late device is destroyed.

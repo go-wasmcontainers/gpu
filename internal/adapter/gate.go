@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -94,6 +95,9 @@ func (g *Gate) pending() string {
 // is still waiting.
 //
 // ctx bounds the caller: it limits the wait for the gate and the wait for fn.
+// A ctx that has already ended when Acquire is called returns its error at
+// once (wrapped, neither ErrWaitTimeout nor ErrWedged): nobody was waited for
+// and no request starts, whether or not the gate is free.
 // If fn returns after the caller gave up, its value is passed to discard (to
 // destroy a device nobody will use).
 func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T, error), discard func(T)) (T, error) {
@@ -101,16 +105,23 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 	if s, w := g.wedgedStage(); w {
 		return zero, fmt.Errorf("%w (%s)", ErrWedged, s)
 	}
+	// A context that already ended is the caller's own: nobody was waited for,
+	// so this is neither ErrWaitTimeout nor a request started. Deciding it here
+	// keeps the select below from choosing at random on a free gate.
+	if err := ctx.Err(); err != nil {
+		return zero, fmt.Errorf("adapter: context ended before the request started: %w", err)
+	}
 	select {
 	case g.slot <- struct{}{}:
 	case <-ctx.Done():
 		// The holder is within its own deadline, or it was abandoned between
 		// our first check and now: re-read, so ErrWedged is only ever said of
 		// a request a caller really gave up on.
-		if s, w := g.wedgedStage(); w {
+		s, w := g.wedgedStage() // one lock: stage and wedged agree
+		if w {
 			return zero, fmt.Errorf("%w (%s): %w", ErrWedged, s, ctx.Err())
 		}
-		if s := g.pending(); s != "" {
+		if s != "" {
 			return zero, fmt.Errorf("%w (%s): %w", ErrWaitTimeout, s, ctx.Err())
 		}
 		return zero, fmt.Errorf("%w (an earlier adapter/device request): %w", ErrWaitTimeout, ctx.Err())
@@ -130,6 +141,7 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 				<-g.slot
 			})
 		}
+		own       atomic.Value // this request's last stage (a string)
 		mu        sync.Mutex
 		abandoned bool
 		ch        = make(chan struct {
@@ -139,7 +151,7 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 	)
 	go func() {
 		defer release()
-		v, err := fn(g.setStage)
+		v, err := fn(func(s string) { own.Store(s); g.setStage(s) })
 		release() // settled: the next request may go
 		mu.Lock()
 		defer mu.Unlock()
@@ -171,13 +183,15 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 			afterAbandon()
 		}
 		g.mu.Lock()
-		s := g.stage
 		// Still OUR request outstanding (same holder, not a later one that
 		// took the slot after ours settled): wedge, atomically with release.
 		if g.busy && g.gen == mine {
 			g.wedged = true
 		}
 		g.mu.Unlock()
+		// The error names OUR stage, never g.stage, which may by now be a
+		// later holder's.
+		s, _ := own.Load().(string)
 		if s == "" {
 			s = "adapter/device request"
 		}

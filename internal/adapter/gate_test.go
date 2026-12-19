@@ -87,7 +87,8 @@ func TestAcquireNeverSettlingIsBounded(t *testing.T) {
 
 // TestWaiterTimesOutOnAnOutstandingRequest: a request still inside its own
 // caller's deadline is not a wedge yet; a second acquirer waits for it, bounded
-// by its own context, and fails with ErrWedged without starting a request.
+// by its own context, and fails with ErrWaitTimeout (not ErrWedged) without
+// starting a request.
 func TestWaiterTimesOutOnAnOutstandingRequest(t *testing.T) {
 	g := NewGate()
 	settle := make(chan struct{})
@@ -178,12 +179,39 @@ func TestLateAbandonerDoesNotWedgeALaterHolder(t *testing.T) {
 	if err == nil {
 		t.Fatal("A: want the deadline error")
 	}
+	// A's own error names A's stage, not the later holder B's.
+	if !strings.Contains(err.Error(), "requestAdapter") || strings.Contains(err.Error(), "requestDevice") {
+		t.Fatalf("A's error = %v, want it to name requestAdapter (its own stage), not B's requestDevice", err)
+	}
 	if s, w := g.wedgedStage(); w {
 		t.Fatalf("gate wedged on %q while the healthy request B is in flight", s)
 	}
 	_, err = Acquire(short(t), g, func(func(string)) (int, error) { return 0, nil }, nil)
 	if errors.Is(err, ErrWedged) || !errors.Is(err, ErrWaitTimeout) {
 		t.Fatalf("waiter behind a healthy holder: %v, want ErrWaitTimeout, not ErrWedged", err)
+	}
+}
+
+// TestEndedContextOnAFreeGate: a context that ended before Acquire is called
+// is the caller's own. Nobody was waited for, so the error is neither
+// ErrWaitTimeout nor ErrWedged, no request starts, and the gate stays free. It
+// used to depend on a random select between the free slot and ctx.Done.
+func TestEndedContextOnAFreeGate(t *testing.T) {
+	g := NewGate()
+	for i := 0; i < 100; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var started atomic.Int32
+		_, err := Acquire(ctx, g, func(func(string)) (int, error) { started.Add(1); return 0, nil }, nil)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrWaitTimeout) || errors.Is(err, ErrWedged) {
+			t.Fatalf("iteration %d: err = %v, want context.Canceled only", i, err)
+		}
+		if started.Load() != 0 {
+			t.Fatalf("iteration %d: a request started on an ended context", i)
+		}
+	}
+	if v, err := Acquire(context.Background(), g, func(func(string)) (int, error) { return 7, nil }, nil); err != nil || v != 7 {
+		t.Fatalf("gate after the ended contexts: %v, %v", v, err)
 	}
 }
 
