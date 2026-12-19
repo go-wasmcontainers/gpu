@@ -216,6 +216,46 @@ func TestDrainErrorPath(t *testing.T) {
 	}
 }
 
+// TestDrainNoAdapter: the browser answers requestAdapter with null. The drain
+// probe returns that error (ErrNoAdapter) and never goes on to requestDevice on
+// a nil adapter (the err check in the drain closure).
+func TestDrainNoAdapter(t *testing.T) {
+	f := fakeGPU(t, false, "")
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { // answer every requestAdapter with null as it arrives
+		defer close(done)
+		for i := 0; ; {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			f.mu.Lock()
+			have := len(f.adapterReqs) > i
+			f.mu.Unlock()
+			if have {
+				f.settleAdapter(i)
+				i++
+			} else {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+	}()
+	err := Browser{}.Drain(400 * time.Millisecond)
+	close(stop)
+	<-done
+	if !errors.Is(err, wg.ErrNoAdapter) || !strings.Contains(err.Error(), "drain probe") {
+		t.Fatalf("Drain: err = %v, want the drain probe's ErrNoAdapter", err)
+	}
+	if f.deviceCalls() != 0 {
+		t.Fatalf("requestDevice called %d times without an adapter", f.deviceCalls())
+	}
+	if drainProbe.dev != nil {
+		t.Fatal("a failed probe left a device behind")
+	}
+}
+
 // TestDrainStall: a probe whose requestDevice never settles ends with the
 // Drain timeout and an error naming it, not a hang.
 func TestDrainStall(t *testing.T) {

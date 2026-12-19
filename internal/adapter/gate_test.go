@@ -104,11 +104,86 @@ func TestWaiterTimesOutOnAnOutstandingRequest(t *testing.T) {
 	}
 	var started atomic.Int32
 	_, err := Acquire(short(t), g, func(func(string)) (int, error) { started.Add(1); return 0, nil }, nil)
-	if !errors.Is(err, ErrWedged) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "requestDevice") {
-		t.Fatalf("err = %v, want ErrWedged + DeadlineExceeded naming requestDevice", err)
+	if !errors.Is(err, ErrWaitTimeout) || errors.Is(err, ErrWedged) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "requestDevice") {
+		t.Fatalf("err = %v, want ErrWaitTimeout (not ErrWedged) + DeadlineExceeded naming requestDevice", err)
 	}
 	if started.Load() != 0 {
 		t.Fatal("a request started beside the outstanding one")
+	}
+}
+
+// TestWaiterOutlastsAnAbandonedHolder: a waiter already blocked on the slot when
+// the holder's caller gives up gets ErrWedged at its own timeout, not
+// ErrWaitTimeout: the request it waited behind is abandoned for good.
+func TestWaiterOutlastsAnAbandonedHolder(t *testing.T) {
+	g := NewGate()
+	settle := make(chan struct{})
+	defer close(settle)
+	go func() { // A: abandoned at 100 ms, never settles
+		_, _ = Acquire(short(t), g, func(stage func(string)) (int, error) {
+			stage("requestAdapter")
+			<-settle
+			return 0, nil
+		}, nil)
+	}()
+	for i := 0; i < 200 && g.pending() == ""; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	_, err := Acquire(ctx, g, func(func(string)) (int, error) { return 0, nil }, nil)
+	if !errors.Is(err, ErrWedged) || errors.Is(err, ErrWaitTimeout) {
+		t.Fatalf("waiter behind an abandoned holder: %v, want ErrWedged, not ErrWaitTimeout", err)
+	}
+}
+
+// TestLateAbandonerDoesNotWedgeALaterHolder: request A's caller gives up, and A
+// settles (browser answers) before the gate is marked; a healthy request B then
+// takes the slot. The abandoner must not mark B's slot wedged (gpu#108 review):
+// B is within its own deadline, and a waiter behind B must get the waiter
+// timeout, not ErrWedged.
+func TestLateAbandonerDoesNotWedgeALaterHolder(t *testing.T) {
+	g := NewGate()
+	settleA := make(chan struct{})
+	releaseB := make(chan struct{})
+	bIn := make(chan struct{})
+	afterAbandon = func() {
+		close(settleA) // the browser answers A in the window
+		for i := 0; i < 400; i++ {
+			g.mu.Lock()
+			free := !g.busy
+			g.mu.Unlock()
+			if free {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		go func() {
+			_, _ = Acquire(context.Background(), g, func(stage func(string)) (int, error) {
+				stage("requestDevice")
+				close(bIn)
+				<-releaseB
+				return 0, nil
+			}, nil)
+		}()
+		<-bIn
+	}
+	defer func() { afterAbandon = nil; close(releaseB) }()
+
+	_, err := Acquire(short(t), g, func(stage func(string)) (int, error) {
+		stage("requestAdapter")
+		<-settleA
+		return 1, nil
+	}, nil)
+	if err == nil {
+		t.Fatal("A: want the deadline error")
+	}
+	if s, w := g.wedgedStage(); w {
+		t.Fatalf("gate wedged on %q while the healthy request B is in flight", s)
+	}
+	_, err = Acquire(short(t), g, func(func(string)) (int, error) { return 0, nil }, nil)
+	if errors.Is(err, ErrWedged) || !errors.Is(err, ErrWaitTimeout) {
+		t.Fatalf("waiter behind a healthy holder: %v, want ErrWaitTimeout, not ErrWedged", err)
 	}
 }
 

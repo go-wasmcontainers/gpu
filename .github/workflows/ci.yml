@@ -168,8 +168,20 @@ jobs:
       - if: matrix.goos == 'js'
         uses: actions/setup-node@v7
         with: { node-version: 22 }
+      # -timeout 2m: the suite takes about 5 s (measured), so a hang is a
+      # failure in two minutes, not the six-hour job limit.
       - if: matrix.goos == 'js'
-        run: GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
+        run: GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -timeout 2m -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
+      # Removing or renaming one of the tests that hold the gate's contract
+      # must fail CI: gotest exits 1 naming every -run alternative that
+      # matched no test (go test alone prints ok), and -v lists what ran.
+      # (-run must come before the packages and stay unanchored: measured,
+      # gotest does not read it otherwise. A t.Skip is still a match; none of
+      # these tests skips.)
+      - if: matrix.goos == 'js'
+        run: |
+          go -C "${{ github.workspace }}/tools/gotest" install github.com/go-fleettools/fleettools/cmd/gotest
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 "$(go env GOPATH)/bin/gotest" -timeout 2m -run 'TestAcquireNeverSettlingIsBounded|TestWaiterTimesOutOnAnOutstandingRequest|TestLateAbandonerDoesNotWedgeALaterHolder|TestAcquireSerialises|TestOpenStallIsBoundedAndNeverOverlaps|TestOpenRequestDeviceStall|TestOpenRequestDeviceRejected|TestDrainErrorPath|TestDrainNoAdapter|TestDrainStall' -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./gpubatch/ ./internal/adapter/
 
   # The WebGPU wasi-nn backend in a real browser worker, on the ONNX node
   # tests and MNIST-12 (e2e/webgpu_test.go). The macOS lane must get a GPU

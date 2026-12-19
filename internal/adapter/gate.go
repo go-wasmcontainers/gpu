@@ -40,14 +40,27 @@ type Gate struct {
 	mu     sync.Mutex
 	stage  string // the request in flight ("" when none)
 	busy   bool   // a request holds the slot
+	gen    uint64 // identifies the holder: bumped at each acquisition
 	wedged bool   // ... and a caller gave up on it
 }
 
 // ErrWedged is wrapped by every Acquire error caused by an earlier browser
-// request that is past its deadline and still unsettled. Test it with
+// request that a caller abandoned at its deadline and that is still unsettled
+// (a waiter merely timing out behind a live holder gets ErrWaitTimeout). Test it with
 // errors.Is: the engine can then stop retrying and report "no GPU until the
 // page reloads". The gate recovers by itself if the browser settles it late.
 var ErrWedged = errors.New("adapter: an earlier browser GPU request has not settled, not overlapping it")
+
+// afterAbandon is a test seam: nil in production, it runs in Acquire between
+// the caller giving up on its request and the gate being marked wedged, the
+// window in which the request may settle and a later holder take the slot.
+var afterAbandon func()
+
+// ErrWaitTimeout is wrapped by the Acquire error of a caller whose own context
+// ended while it waited behind an earlier request that no caller has given up
+// on: the holder may be perfectly healthy, so this is not a wedge. Retry later.
+// ErrWedged is reserved for a request that was abandoned and has not settled.
+var ErrWaitTimeout = errors.New("adapter: timed out waiting for an earlier browser GPU request")
 
 func (g *Gate) wedgedStage() (string, bool) {
 	g.mu.Lock()
@@ -91,13 +104,21 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 	select {
 	case g.slot <- struct{}{}:
 	case <-ctx.Done():
-		if s := g.pending(); s != "" {
+		// The holder is within its own deadline, or it was abandoned between
+		// our first check and now: re-read, so ErrWedged is only ever said of
+		// a request a caller really gave up on.
+		if s, w := g.wedgedStage(); w {
 			return zero, fmt.Errorf("%w (%s): %w", ErrWedged, s, ctx.Err())
 		}
-		return zero, fmt.Errorf("waiting for an earlier adapter/device request: %w", ctx.Err())
+		if s := g.pending(); s != "" {
+			return zero, fmt.Errorf("%w (%s): %w", ErrWaitTimeout, s, ctx.Err())
+		}
+		return zero, fmt.Errorf("%w (an earlier adapter/device request): %w", ErrWaitTimeout, ctx.Err())
 	}
 	g.mu.Lock()
 	g.busy = true
+	g.gen++
+	mine := g.gen
 	g.mu.Unlock()
 	var (
 		once    sync.Once
@@ -146,9 +167,14 @@ func Acquire[T any](ctx context.Context, g *Gate, fn func(stage func(string)) (T
 		}
 		abandoned = true
 		mu.Unlock()
+		if afterAbandon != nil {
+			afterAbandon()
+		}
 		g.mu.Lock()
 		s := g.stage
-		if g.busy { // still outstanding: wedge, atomically with release
+		// Still OUR request outstanding (same holder, not a later one that
+		// took the slot after ours settled): wedge, atomically with release.
+		if g.busy && g.gen == mine {
 			g.wedged = true
 		}
 		g.mu.Unlock()
