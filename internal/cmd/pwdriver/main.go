@@ -87,12 +87,11 @@ func driverVersion(dir string) (string, error) {
 
 // stringLiteral returns the value of e when it is a plain string literal.
 func stringLiteral(e ast.Expr) (string, bool) {
-	lit, ok := e.(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
-		return "", false
+	if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+		v, err := strconv.Unquote(lit.Value)
+		return v, err == nil
 	}
-	v, err := strconv.Unquote(lit.Value)
-	return v, err == nil
+	return "", false
 }
 
 func run(args []string, out, errw io.Writer) int {
