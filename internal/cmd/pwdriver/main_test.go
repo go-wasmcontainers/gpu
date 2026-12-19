@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,19 +35,42 @@ func TestDriverVersionReadsTheConstant(t *testing.T) {
 
 // A missing, moved, duplicated or malformed constant is refused, none yields
 // a driver version.
+func TestDriverVersionRefusesTwoConstants(t *testing.T) {
+	src := "package playwright\nconst (\n\tplaywrightCliVersion = \"1.61.1\"\n\tplaywrightCliVersion = \"1.61.2\"\n)\n"
+	if got, err := driverVersion(module(t, src)); err == nil {
+		t.Errorf("driverVersion = %q, want an error", got)
+	}
+}
+
+// The error of an unreadable run.go is the one reported, not a count.
+func TestDriverVersionReportsAnUnreadableFile(t *testing.T) {
+	_, err := driverVersion(t.TempDir())
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("err = %v, want it to wrap fs.ErrNotExist", err)
+	}
+}
+
 func TestDriverVersionRefuses(t *testing.T) {
 	for name, src := range map[string]string{
+		"malformed": "package playwright\nconst (\n\tplaywrightCliVersion = \"1.6x.1\"\n)\n",
+		"empty":     "package playwright\nconst (\n\tplaywrightCliVersion = \"\"\n)\n",
 		"absent":    "package playwright\n",
-		"malformed": "package playwright\nconst playwrightCliVersion = \"1.6x.1\"\n",
-		"two":       "package playwright\nconst (\n\tplaywrightCliVersion = \"1.61.1\"\n\tplaywrightCliVersion = \"1.61.2\"\n)\n",
-		"empty":     "package playwright\nconst playwrightCliVersion = \"\"\n",
 	} {
 		if got, err := driverVersion(module(t, src)); err == nil {
 			t.Errorf("%s: driverVersion = %q, want an error", name, got)
 		}
 	}
-	if got, err := driverVersion(t.TempDir()); err == nil {
-		t.Errorf("no run.go: driverVersion = %q, want an error", got)
+}
+
+// The argument count is checked first, before anything is read.
+func TestRunArgumentCount(t *testing.T) {
+	var out, errw bytes.Buffer
+	d := module(t, "package playwright\nconst (\n\tplaywrightCliVersion = \"1.64.1\"\n)\n")
+	if c := run([]string{d, d}, &out, &errw); c != 2 || out.Len() != 0 {
+		t.Fatalf("two args: run = %d, %q, want 2", c, out.String())
+	}
+	if c := run(nil, &out, &errw); c != 2 {
+		t.Fatalf("no args: run = %d, want 2", c)
 	}
 }
 
@@ -58,12 +83,5 @@ func TestRun(t *testing.T) {
 	out.Reset()
 	if c := run([]string{t.TempDir()}, &out, &errw); c != 1 || out.Len() != 0 || errw.Len() == 0 {
 		t.Fatalf("unreadable: run = %d, %q, %q", c, out.String(), errw.String())
-	}
-	out.Reset()
-	if c := run(nil, &out, &errw); c != 2 {
-		t.Fatalf("no args: run = %d, want 2", c)
-	}
-	if c := run([]string{d, d}, &out, &errw); c != 2 || out.Len() != 0 {
-		t.Fatalf("two args: run = %d, %q, want 2", c, out.String())
 	}
 }
