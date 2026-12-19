@@ -192,6 +192,13 @@ func TestLateAbandonerDoesNotWedgeALaterHolder(t *testing.T) {
 	}
 }
 
+// pending is the stage of the request in flight, "" if none (tests only).
+func (g *Gate) pending() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.stage
+}
+
 // TestEndedContextOnAFreeGate: a context that ended before Acquire is called
 // is the caller's own. Nobody was waited for, so the error is neither
 // ErrWaitTimeout nor ErrWedged, no request starts, and the gate stays free. It
@@ -208,6 +215,45 @@ func TestEndedContextOnAFreeGate(t *testing.T) {
 		}
 		if started.Load() != 0 {
 			t.Fatalf("iteration %d: a request started on an ended context", i)
+		}
+	}
+	if v, err := Acquire(context.Background(), g, func(func(string)) (int, error) { return 7, nil }, nil); err != nil || v != 7 {
+		t.Fatalf("gate after the ended contexts: %v, %v", v, err)
+	}
+}
+
+// endsAfterFirstCheck is a context that reports no error to the first Err
+// call (Acquire's upfront check) and is ended from then on, with Done closed:
+// the context that ends between that check and the select, made deterministic.
+type endsAfterFirstCheck struct {
+	context.Context
+	calls atomic.Int32
+	done  chan struct{}
+}
+
+func (c *endsAfterFirstCheck) Done() <-chan struct{} { return c.done }
+func (c *endsAfterFirstCheck) Err() error {
+	if c.calls.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+// TestContextEndingAfterTheUpfrontCheck: on a free gate the select sees both
+// the slot and Done ready and picks at random; whichever it picks, no request
+// starts and the error is the context's, not ErrWaitTimeout.
+func TestContextEndingAfterTheUpfrontCheck(t *testing.T) {
+	g := NewGate()
+	for i := 0; i < 200; i++ {
+		ctx := &endsAfterFirstCheck{Context: context.Background(), done: make(chan struct{})}
+		close(ctx.done)
+		var started atomic.Int32
+		_, err := Acquire(ctx, g, func(func(string)) (int, error) { started.Add(1); return 0, nil }, nil)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrWaitTimeout) || errors.Is(err, ErrWedged) {
+			t.Fatalf("iteration %d: err = %v, want context.Canceled only", i, err)
+		}
+		if started.Load() != 0 {
+			t.Fatalf("iteration %d: a request started for a caller already gone", i)
 		}
 	}
 	if v, err := Acquire(context.Background(), g, func(func(string)) (int, error) { return 7, nil }, nil); err != nil || v != 7 {

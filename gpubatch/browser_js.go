@@ -250,22 +250,14 @@ const drainWGSL = `
 // shader runs (measured: the container started right after a sanction got
 // "no GPU"). A refusal is therefore retried every 100 ms until the timeout:
 // the probe being refused is itself the sign that the GPU has not drained.
+// At the deadline the error returned is the last real refusal (errors.Is), not
+// only the context's error of an attempt the deadline cut short.
 func (b Browser) Drain(timeout time.Duration) error {
 	drainProbe.Lock()
 	defer drainProbe.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	for {
-		err := b.drainOnce(ctx)
-		if err == nil || ctx.Err() != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
+	return drainRetry(ctx, 100*time.Millisecond, b.drainOnce)
 }
 
 // drainOnce opens the probe if needed and waits for one trivial submit.

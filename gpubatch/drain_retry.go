@@ -1,0 +1,50 @@
+package gpubatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// drainRetry calls once until it succeeds or ctx ends, waiting wait between
+// two attempts. A refusal is retried: the probe being refused is itself the
+// sign that the GPU has not drained.
+//
+// When ctx ends, the error returned matches the context's error AND the real
+// answers with errors.Is, and loses none of them:
+//   - the last attempt's own error (a gate answer such as ErrWedged,
+//     ErrWaitTimeout or "requestDevice did not settle" also wraps the
+//     context's error, and says why the drain stopped);
+//   - the last earlier refusal that was not the context's own, when the
+//     last attempt only reports the deadline, so the cause is not reduced to
+//     "context deadline exceeded";
+//   - the context's error, also when the last attempt was a real refusal
+//     returned just as the context ended.
+//
+// If no attempt ever got a real answer, the context's error is returned as it
+// is.
+func drainRetry(ctx context.Context, wait time.Duration, once func(context.Context) error) error {
+	var last error // the last refusal that was not the context's own
+	for {
+		err := once(ctx)
+		if err == nil {
+			return nil
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			if !errors.Is(err, cerr) {
+				return fmt.Errorf("%w (drain ended: %w)", err, cerr)
+			}
+			if last != nil {
+				return fmt.Errorf("%w (last attempt: %w)", last, err)
+			}
+			return err
+		}
+		last = err
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (drain ended: %w)", last, ctx.Err())
+		case <-time.After(wait):
+		}
+	}
+}
