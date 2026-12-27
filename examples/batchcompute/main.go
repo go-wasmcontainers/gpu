@@ -7,6 +7,11 @@
 //	GOOS=wasip1 GOARCH=wasm go build -o batchcompute.wasm ./examples/batchcompute
 //	wctr run --gpu [--gpu-memory=SIZE] IMAGE [MODE]
 //
+// It needs a program that embeds the engine and adds the gpubatch host module
+// (the e2e tests run it so, in the browser). The released wctrd does not, and
+// the container traps. The playground has the module but no image of this
+// program.
+//
 // It records a compute shader that writes known values into a storage
 // buffer, copies the buffer to a MAP_READ buffer and reads it back in the
 // same submit: one crossing into the host. MODE:
@@ -32,8 +37,8 @@
 //	bench N    N interleaved rounds of the per-submit round trip at 4 KiB
 //	           and 1 MiB, read-only and compute+copy+read; prints medians
 //
-// Exit 2 (printing "no GPU") when the container has no GPU: no --gpu, no
-// WebGPU where it runs, or only a software adapter.
+// With the module, exit 2 (printing "no GPU") when the container has no GPU:
+// no --gpu, no WebGPU where it runs, or only a software adapter.
 package main
 
 import (

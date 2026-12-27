@@ -5,10 +5,11 @@
 
 GPU access for [go-wasmcontainers](https://go-wasmcontainers.github.io/)
 WASI containers: **wasi-nn** inference, **wasi:webgpu** compute, and
-rendering. The WebGPU backends run in the browser (the playground). The
-wasi-nn CPU backend also builds natively, but the released `wctrd` does not
-register the module: a program that embeds the engine adds it. Pure Go,
-`CGO_ENABLED=0`.
+rendering. The released `wctrd` registers none of these host modules, so a
+container that imports one traps there: what this page says a container gets
+holds in the playground, or in a program that embeds the engine and adds the
+modules. The WebGPU backends run in the browser; the wasi-nn CPU backend also
+builds natively. Pure Go, `CGO_ENABLED=0`.
 
 Design and references: [docs/DESIGN.md](docs/DESIGN.md).
 
