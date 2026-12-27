@@ -5,6 +5,9 @@
 //	GOOS=wasip1 GOARCH=wasm go build -o mnist.wasm ./examples/mnist
 //	wctr run [--gpu] IMAGE [cpu|gpu] [picture.png]
 //
+// The released wctrd does not register the wasi-nn module: a program that
+// embeds the engine adds it (the playground does).
+//
 // The target is "cpu" unless the first argument says "gpu"; a GPU target
 // on an engine without one fails with "unsupported operation", it is not
 // run on the CPU instead.

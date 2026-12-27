@@ -1,7 +1,10 @@
 # mnist: wasi-nn in a container
 
 Reads a handwritten digit with MNIST-12 through wasi-nn
-(`wasi_ephemeral_nn`), on the engine's pure-Go CPU backend.
+(`wasi_ephemeral_nn`), on the gpu module's pure-Go CPU backend.
+
+The released `wctrd` does not register the module: a program that embeds the
+engine adds it (the playground does). Without it the container traps.
 
 ```
 GOOS=wasip1 GOARCH=wasm go build -o mnist.wasm ./examples/mnist

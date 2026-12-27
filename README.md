@@ -312,7 +312,8 @@ graphs and contexts per process, tensor rank and data are bounded;
 
 [`examples/mnist`](examples/mnist) is a container that reads a handwritten
 digit: natively it classifies MNIST test pictures 0–3 (labels 7, 2, 1, 0)
-correctly, p = 1.000 for the embedded one.
+correctly, p = 1.000 for the embedded one. The released `wctrd` does not
+register the module: a program that embeds the engine adds it.
 
 ## wasi-nn on the GPU: `nn/webgpu`
 
