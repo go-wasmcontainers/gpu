@@ -7,6 +7,11 @@
 //
 //	GOOS=wasip1 GOARCH=wasm go build -o triangle.wasm ./examples/triangle
 //	wctr run --gpu IMAGE [frames [input]]
+//
+// It needs an engine with the wasi:webgpu and surface host modules: the
+// playground (whose "triangle" image is a copy of this program), or a program
+// that embeds the engine and adds them. The released wctrd does not, and the
+// container traps.
 package main
 
 import (

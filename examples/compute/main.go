@@ -5,8 +5,12 @@
 //	GOOS=wasip1 GOARCH=wasm go build -o compute.wasm ./examples/compute
 //	wctr run --gpu IMAGE
 //
-// It exits 0 when the GPU matched the CPU, 1 on a mismatch or an error,
-// and 2 (printing "no GPU adapter") when the engine gives it no GPU: no
+// It needs an engine with the wasi:webgpu host module: the playground (whose
+// "compute" image is a copy of this program), or a program that embeds the
+// engine and adds it. The released wctrd does not, and the container traps.
+//
+// With the module it exits 0 when the GPU matched the CPU, 1 on a mismatch or
+// an error, and 2 (printing "no GPU adapter") when it is given no GPU: no
 // --gpu, or no WebGPU where it runs.
 package main
 
