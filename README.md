@@ -5,8 +5,10 @@
 
 GPU access for [go-wasmcontainers](https://go-wasmcontainers.github.io/)
 WASI containers: **wasi-nn** inference, **wasi:webgpu** compute, and
-rendering, on WebGPU in the browser (the playground) and on the CPU
-natively. Pure Go, `CGO_ENABLED=0`.
+rendering. The WebGPU backends run in the browser (the playground). The
+wasi-nn CPU backend also builds natively, but the released `wctrd` does not
+register the module: a program that embeds the engine adds it. Pure Go,
+`CGO_ENABLED=0`.
 
 Design and references: [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -310,7 +312,8 @@ graphs and contexts per process, tensor rank and data are bounded;
 
 [`examples/mnist`](examples/mnist) is a container that reads a handwritten
 digit: natively it classifies MNIST test pictures 0–3 (labels 7, 2, 1, 0)
-correctly, p = 1.000 for the embedded one.
+correctly, p = 1.000 for the embedded one. The released `wctrd` does not
+register the module: a program that embeds the engine adds it.
 
 ## wasi-nn on the GPU: `nn/webgpu`
 
