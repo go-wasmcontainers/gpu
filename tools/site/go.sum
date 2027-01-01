@@ -29,8 +29,8 @@ github.com/go-wasmcontainers/compose v0.7.0 h1:56gfFBGOUVWtLJC6nvzq0mtaQkGClIqE6
 github.com/go-wasmcontainers/compose v0.7.0/go.mod h1:owm+tGnDxiDmbNH97M8II5sKo/wygGHwRUGH2QWwihA=
 github.com/go-wasmcontainers/engine v0.52.3 h1:frRjyFVi5E4moJ5KflaT7OezO8OdKXKssVHkj3Gg/8Q=
 github.com/go-wasmcontainers/engine v0.52.3/go.mod h1:/UVAPxOThOxnSakHNCpyLAP1aO1X107CbEIxfHU1Zrk=
-github.com/go-wasmcontainers/playground v0.12.12 h1:BdLEy9nwY+exp3o82B7bvhhEqdAJtu0xQYSMYclIUfI=
-github.com/go-wasmcontainers/playground v0.12.12/go.mod h1:im/XHlVP/A/ZNzVYTP8Q9obJSkDuYjfOLt7z2bwmI9s=
+github.com/go-wasmcontainers/playground v0.13.5 h1:2U59lSPjS1MkUWyplVeKIQ11sE8jD5M2GowRE1wBjWY=
+github.com/go-wasmcontainers/playground v0.13.5/go.mod h1:im/XHlVP/A/ZNzVYTP8Q9obJSkDuYjfOLt7z2bwmI9s=
 github.com/go-widgets/lineedit v0.1.1 h1:jvlwxIWyoz/oeYH5OHwFN03vQ9Q8uAFTRF8BFGOej7I=
 github.com/go-widgets/lineedit v0.1.1/go.mod h1:UCPzWaFDsa3J1ORoWfuf2fOGLMWigDc5ATUOHQxMHQI=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
